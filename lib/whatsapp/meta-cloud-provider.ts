@@ -37,13 +37,26 @@ export class MetaCloudWhatsAppProvider implements WhatsAppProvider {
     }
     // WhatsApp caps a message with buttons at 1,024 characters. A longer reply goes out in full as text first,
     // then the buttons follow with a short prompt, so nothing is cut off.
-    if (message.interactive && message.text && message.text.length > 1024) {
+    if (!message.template && message.interactive && message.text && message.text.length > 1024) {
       await this.sendMessage({ ...message, interactive: undefined, text: message.text.slice(0, 4096) });
       const shortBody = message.interactive.body && message.interactive.body.length < 400 && !message.text.startsWith(message.interactive.body) ? message.interactive.body : "What would you like to do next?";
       message = { ...message, text: shortBody, interactive: { ...message.interactive, body: shortBody } };
     }
     let payload: any;
-    if (message.interactive?.type === "button" && message.interactive.buttons?.length) {
+    if (message.template) {
+      // WhatsApp rejects empty or multi-line template parameters, so each value is flattened and bounded.
+      const param = (value: string) => ({ type: "text", text: value.replace(/\s+/g, " ").trim().slice(0, 900) || "-" });
+      const components: unknown[] = [];
+      if (message.template.bodyParams.length) components.push({ type: "body", parameters: message.template.bodyParams.map(param) });
+      (message.template.buttonPayloads ?? []).forEach((payloadText, index) => components.push({ type: "button", sub_type: "quick_reply", index: String(index), parameters: [{ type: "payload", payload: payloadText.slice(0, 256) }] }));
+      payload = {
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        to: message.toPhoneNumber.replace(/^\+/, ""),
+        type: "template",
+        template: { name: message.template.name, language: { code: message.template.language }, ...(components.length ? { components } : {}) },
+      };
+    } else if (message.interactive?.type === "button" && message.interactive.buttons?.length) {
       payload = {
         messaging_product: "whatsapp",
         recipient_type: "individual",

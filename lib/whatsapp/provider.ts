@@ -12,6 +12,17 @@ export interface OutboundWhatsAppMessage {
   text: string; 
   correlationId?: string;
   interactive?: WhatsAppInteractiveMessage;
+  /** An approved template: the only way to message someone who has not written in the last 24 hours. */
+  template?: WhatsAppTemplateMessage;
+}
+
+export interface WhatsAppTemplateMessage {
+  name: string;
+  language: string;
+  /** Values for {{1}}, {{2}}... in the template body, in order. */
+  bodyParams: string[];
+  /** Payloads for the template's quick-reply buttons, in order; they come back as the reply text. */
+  buttonPayloads?: string[];
 }
 
 export interface WhatsAppInteractiveButton {

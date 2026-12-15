@@ -428,6 +428,7 @@ function Founder({ api }: { api: Api }) {
     <>
       <header className={styles.head}><div><h1>Founder</h1><p className={styles.muted}>Everything that matters today. Add this page to your home screen: in your browser menu, tap &quot;Add to Home screen&quot;.</p></div></header>
       {error ? <p className={styles.error} role="alert">{error}</p> : null}
+      <WhatsAppKey api={api} />
       <section className={styles.kpis}>
         <Kpi label="People" value={n("people")} note={`${n("peopleToday")} new today · ${n("peopleWeek")} this week`} />
         <Kpi label="Active" value={n("activeToday")} note={`today · ${n("activeWeek")} this week`} />
@@ -452,6 +453,47 @@ function Founder({ api }: { api: Api }) {
         </section>
       </div>
     </>
+  );
+}
+
+interface WhatsAppKeyStatus {
+  configured: boolean;
+  valid?: boolean;
+  expiresAt?: string | null;
+  neverExpires?: boolean;
+  daysLeft?: number | null;
+  whatsappAccounts?: string[];
+  canSend?: boolean;
+  number?: string | null;
+  numberName?: string | null;
+}
+
+/** The WhatsApp key, checked live with Meta: when it expires and whether it can still send. If this goes red, the bot goes quiet. */
+function WhatsAppKey({ api }: { api: Api }) {
+  const [status, setStatus] = useState<WhatsAppKeyStatus | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { void api<WhatsAppKeyStatus>("/api/admin/whatsapp-token").then(setStatus).catch((failure) => setError(failure instanceof Error ? failure.message : "Key status unavailable.")); }, [api]);
+
+  const days = status?.daysLeft ?? null;
+  const broken = Boolean(error) || (status !== null && (!status.configured || !status.valid || !status.canSend));
+  const soon = !broken && days !== null && days <= 14;
+  const expiry = status?.neverExpires ? "Never (permanent key)" : status?.expiresAt ? `${new Date(status.expiresAt).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })} · ${days} day${days === 1 ? "" : "s"} left` : "—";
+  const color = broken ? "#b42318" : soon ? "#b54708" : "#067647";
+  const headline = broken ? "WhatsApp bot cannot send. Replace the key now." : soon ? "WhatsApp key expires soon. Replace it this week." : "WhatsApp key is working.";
+
+  return (
+    <section className={styles.panel} style={{ borderLeft: `4px solid ${color}`, marginBottom: 16 }}>
+      <h2 style={{ color }}>{status === null && !error ? "Checking WhatsApp key…" : headline}</h2>
+      {error ? <p className={styles.error}>{error}</p> : null}
+      {status ? (
+        <>
+          <Line label="Expires" value={expiry} />
+          <Line label="Can send from" value={status.canSend ? `${status.number ?? ""}${status.numberName ? ` (${status.numberName})` : ""}` : "No: the key cannot use the live number"} />
+          <Line label="WhatsApp accounts it covers" value={status.whatsappAccounts?.length ? status.whatsappAccounts.join(", ") : "—"} />
+        </>
+      ) : null}
+      <p className={styles.muted}>To renew: developers.facebook.com/tools/explorer → app TrustHub Connect → Generate Access Token → Edit previous settings → all WhatsApp accounts. Paste it into Vercel → trusthub-connect → Environment Variables → WHATSAPP_ACCESS_TOKEN, then Redeploy.</p>
+    </section>
   );
 }
 

@@ -197,14 +197,15 @@ test("Hi gets a short welcome under the assistant's name and the tappable menu, 
 test("MENU, a number and a tapped row id all reach the same journey", async () => {
   assert.equal(isMenuCommand("menu"), true);
   assert.equal(isMenuCommand("menu please"), false);
-  assert.equal(resolveMenuSelection("1")?.id, "menu.find");
+  assert.equal(resolveMenuSelection("3")?.id, "menu.find");
+  assert.equal(resolveMenuSelection("1")?.id, "menu.need");
   assert.equal(resolveMenuSelection("menu.find")?.id, "menu.find");
   assert.equal(resolveMenuSelection("10")?.id, "menu.profile");
   assert.equal(resolveMenuSelection("11"), null);
   assert.equal(resolveMenuSelection("1."), null);
   const typed = runtime({ trusthub: source() });
   const tapped = runtime({ trusthub: source() });
-  const a = await say(typed.coordinator, "num", "1", "n1");
+  const a = await say(typed.coordinator, "num", "3", "n1");
   const b = await say(tapped.coordinator, "tap", "menu.find", "n2");
   assert.equal(a.reply, b.reply);
   assert.equal(a.conversation.activeJourney, "business_discovery");

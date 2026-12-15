@@ -23,8 +23,9 @@ import { intelligenceBrief, intelligenceFallback, isIntelligenceQuestion } from 
 import { brainFallback, fitOneMessage, isAdviceQuestion, isOpenQuestion, requestedWebsite } from "./brain.ts";
 import { isDeepCue, isFeedbackCue, isSearchLike, readReviewsQuestion } from "./routes.ts";
 import type { AccountLinkResult, ConnectStore, DirectoryBusiness, Listing, ListingIntent, ReviewItem } from "./store.ts";
+import type { HelpersNetwork } from "../helpers/network.ts";
 
-export type ConnectFlow = "review" | "read_reviews" | "add_business" | "listing" | "listing_search" | "buy_sell" | "jobs" | "houses" | "area" | "scam" | "ask" | "feedback" | "brain" | "name";
+export type ConnectFlow = "review" | "read_reviews" | "add_business" | "listing" | "listing_search" | "buy_sell" | "jobs" | "houses" | "area" | "scam" | "ask" | "feedback" | "brain" | "name" | "need" | "helper";
 type Scalar = string | number | boolean | null;
 export interface ConnectJourneyState { flow: ConnectFlow; step: string; data: Record<string, Scalar> }
 
@@ -190,11 +191,14 @@ export class ConnectJourneys {
   private readonly store: ConnectStore;
   private readonly answerer?: DeepQuestionAnswerer;
   private readonly now: () => Date;
+  /** Needs reaching helpers ("I need a plumber" / "I'm a plumber"); absent where it is not wired, e.g. older tests. */
+  private readonly helpers?: HelpersNetwork;
 
-  constructor(store: ConnectStore, answerer?: DeepQuestionAnswerer, now: () => Date = () => new Date()) {
+  constructor(store: ConnectStore, answerer?: DeepQuestionAnswerer, now: () => Date = () => new Date(), helpers?: HelpersNetwork) {
     this.store = store;
     this.answerer = answerer;
     this.now = now;
+    this.helpers = helpers;
   }
 
   private async linkAccount(code: string, context: ConnectContext, state: ConnectJourneyState | null): Promise<ConnectReply> {
@@ -226,6 +230,11 @@ export class ConnectJourneys {
         }
       }
       if (GREETING.test(message) || isMenuCommand(message) || chose(message, "btn.menu") || (state && CANCEL.test(message))) return await this.welcome(context, GREETING.test(message));
+      // The helpers network: job alerts, offers, choosing a helper, follow-ups, and its own guided steps.
+      if (this.helpers) {
+        const helped = await this.helpers.handle(message, context, state);
+        if (helped) return helped;
+      }
       // A rating tapped on a "review later" reminder.
       const reminded = /^rate:(TH-\d{4,6}):([1-5])$/i.exec(message);
       if (reminded) {
@@ -329,6 +338,12 @@ export class ConnectJourneys {
 
   async begin(id: MenuId, context: ConnectContext): Promise<ConnectReply> {
     switch (id) {
+      case "menu.need":
+        if (this.helpers) return this.helpers.beginNeed();
+        return { reply: "What are you looking for, and where?\nFor example: *plumber in Avondale*", state: null, action: "start_journey", handoff: "business_discovery" };
+      case "menu.helper":
+        if (this.helpers) return this.helpers.beginHelper();
+        return { reply: "Helper sign-up isn't open yet. Type MENU to see what you can do today.", state: null, action: "answer" };
       case "menu.find": {
         const body = "What are you looking for, and where?\nFor example: *plumber in Avondale*";
         return { reply: body, state: null, action: "start_journey", handoff: "business_discovery" };
@@ -399,6 +414,9 @@ export class ConnectJourneys {
       case "ask": return await this.ask(state, text, context);
       case "read_reviews": return await this.readReviewsFromText(text);
       case "feedback": return await this.feedback(state, text, context);
+      // Reached only when the helpers network is not wired; the person starts again from the menu.
+      case "need":
+      case "helper": return await this.welcome(context, false);
     }
   }
 

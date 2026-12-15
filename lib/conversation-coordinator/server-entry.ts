@@ -28,6 +28,7 @@ import { diagnosticError, logWhatsAppDiagnostic } from "../whatsapp/diagnostics.
 import { ConnectJourneys } from "../connect/journeys.ts";
 import { SupabaseConnectStore, type ConnectDbClient } from "../connect/supabase-store.ts";
 import { createDeepQuestionAnswerer } from "../connect/ask-wisdom.ts";
+import { createServerHelpersNetwork } from "../helpers/server.ts";
 
 export type TrustedTurnContext = StartPersistentConversation;
 
@@ -119,7 +120,7 @@ export async function handlePersistentTrustHubTurn(
   const person = await personContext(client, persistenceContext.whatsappIdentityId ?? null, turn.text, turn.profileName ?? null).catch(() => ({ text: turn.text, profileName: turn.profileName ?? null }));
   turn = { ...turn, text: person.text, profileName: person.profileName };
   const deepAnswerer = aiStatus.enabled ? createDeepQuestionAnswerer(new AiGateway(aiStatus, new RuntimeEventAiSpendLedger(client), undefined, undefined, aiFailures), connectStore) : undefined;
-  const connect = { store: connectStore, journeys: new ConnectJourneys(connectStore, deepAnswerer) };
+  const connect = { store: connectStore, journeys: new ConnectJourneys(connectStore, deepAnswerer, undefined, createServerHelpersNetwork(client, connectStore)) };
   try {
     result = await createConversationRuntime({ trustHubClient, repository, knowledgeRecordReader, contributionReader: new SupabaseContributionRepository(client), answerGenerator, connect }).handleTurn({
       ...turn,

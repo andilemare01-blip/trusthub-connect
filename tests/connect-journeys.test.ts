@@ -69,7 +69,7 @@ test("an unknown or inactive card falls back to asking for the business name", a
 
 test("a review from the menu finds the business, confirms it, saves as pending and allows a repeat without a second credit", async () => {
   const { store, say } = setup();
-  await say("2");
+  await say("4");
   const found = await say("Sunny Bakery, Chinhoyi");
   assert.match(found.reply, /Is it \*Sunny Bakery\* in Chinhoyi\?/);
   await say("btn.yes");
@@ -109,7 +109,7 @@ test("several matches come back as a pick list, and a missing business offers to
 
 test("adding a business asks one thing at a time, catches duplicates and saves only after Submit", async () => {
   const { store, say } = setup();
-  await say("3");
+  await say("menu.add_business");
   await say("Green Leaf Butchery");
   await say("butchery");
   const phone = await say("Waterfalls, Harare");
@@ -123,7 +123,7 @@ test("adding a business asks one thing at a time, catches duplicates and saves o
   assert.equal(store.submissions.length, 1);
   assert.deepEqual({ city: store.submissions[0].city, area: store.submissions[0].area, phone: store.submissions[0].phone }, { city: "Harare", area: "Waterfalls", phone: "+263773333444" });
 
-  await say("3");
+  await say("menu.add_business");
   await say("Moyo Plumbing");
   await say("plumber");
   await say("Harare");
@@ -137,7 +137,7 @@ test("adding a business asks one thing at a time, catches duplicates and saves o
 test("selling posts a pending listing from one message and tells the seller about demand", async () => {
   const { store, say } = setup();
   await store.logSearch({ identityId: "999", journey: "buy_sell", category: "phones", city: "Chinhoyi", area: null, queryText: "phone", resultCount: 0, sourceMessageId: "x" });
-  await say("4");
+  await say("6");
   await say("btn.sell");
   const preview = await say("Samsung A15 128GB, good condition, $120, Chinhoyi");
   assert.match(preview.reply, /Item: \*Samsung A15 128GB, good condition\*/);
@@ -183,16 +183,16 @@ test("buying searches listings, labels unchecked ones, logs the search and can p
 
 test("jobs and houses use the right listing types", async () => {
   const { store, say } = setup();
-  await say("5");
+  await say("7");
   await say("btn.hire");
   await say("Shop assistant, Chinhoyi, $150 a month");
   await say("btn.post");
   assert.deepEqual({ intent: store.listings[0].intent, category: store.listings[0].category }, { intent: "recruiting", category: "jobs" });
-  await say("5");
+  await say("7");
   await say("btn.find_work");
   const jobs = await say("shop assistant in Chinhoyi");
   assert.match(jobs.reply, /Shop assistant/);
-  await say("6");
+  await say("8");
   await say("btn.list_place");
   await say("2-room cottage, $180 a month, Waterfalls, Harare");
   await say("btn.post");
@@ -219,7 +219,7 @@ test("scam check masks the number, shows reports and accepts one report per pers
 
 test("the area pulse uses real searches and says so honestly when there are none", async () => {
   const { store, say } = setup();
-  const quiet = await say("7");
+  const quiet = await say("9");
   assert.match(quiet.reply, /Which town/);
   const early = await say("town:Mutare");
   assert.match(early.reply, /early days for Mutare/);
@@ -240,7 +240,7 @@ test("Ask Wisdom confirms before spending a credit and only charges once it has 
   const answerer: DeepQuestionAnswerer = async () => { calls += 1; return calls === 1 ? "Data shows 3 searches for car washes in Avondale and none listed." : null; };
   const { store, say } = setup({ answerer });
   await say("Hi");
-  await say("9");
+  await say("menu.ask");
   const confirm = await say("Where in Harare should I open a car wash?");
   assert.match(confirm.reply, /uses \*1 credit\*/);
   assert.match(confirm.reply, /You have 10/);
@@ -248,7 +248,7 @@ test("Ask Wisdom confirms before spending a credit and only charges once it has 
   const answered = await say("btn.use_credit");
   assert.match(answered.reply, /3 searches for car washes/);
   assert.match(answered.reply, /9 credits left/);
-  await say("9");
+  await say("menu.ask");
   await say("What sells best in Chinhoyi?");
   const failed = await say("btn.use_credit");
   assert.match(failed.reply, /nothing was charged/);
@@ -257,7 +257,7 @@ test("Ask Wisdom confirms before spending a credit and only charges once it has 
 
 test("without AI, Ask Wisdom hands the question to the normal free search", async () => {
   const { say } = setup();
-  await say("9");
+  await say("menu.ask");
   const result = await say("plumber in Harare");
   assert.equal(result.conversation.connect, null);
   assert.notEqual(result.action, "show_menu");
@@ -281,7 +281,7 @@ test("profile shows credits and activity, and feedback is saved only when sent",
 
 test("cancel and MENU leave any flow, and a store failure never claims success", async () => {
   const { say } = setup();
-  await say("3");
+  await say("menu.add_business");
   await say("Green Leaf");
   const left = await say("cancel");
   assert.equal(left.action, "show_menu");

@@ -1,3 +1,4 @@
+import type { DemandReport } from "../demand/report.ts";
 import type { BenitaFact, BenitaQuery, BenitaResult } from "../benita/index.ts";
 
 /**
@@ -247,6 +248,8 @@ export interface ConnectStore {
   countSearches(city: string, category: string, days: number): Promise<number>;
   lastCity(identityId: string): Promise<string | null>;
   areaPulse(city: string, days: number): Promise<AreaPulse>;
+  /** What's in demand: searches, help requests, gaps and the skills employers advertise for, in one town or everywhere. */
+  demand?(city: string | null, days: number): Promise<DemandReport>;
   /** People: save the name someone wants to be called, and note that they were asked. */
   savePersonName?(identityId: string, name: string): Promise<void>;
   markNameAsked?(identityId: string): Promise<void>;

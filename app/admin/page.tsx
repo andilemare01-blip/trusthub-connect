@@ -6,7 +6,7 @@ import { BusinessView } from "./business-view";
 import { QR_CARD_HEIGHT, QR_CARD_WIDTH, qrCardFileName, qrCardSvg } from "@/lib/connect/qr-card";
 
 type RangeKey = "today" | "7d" | "30d";
-type View = "founder" | "business" | "benita" | "overview" | "people" | "agents" | "check" | "cards" | "health" | "try";
+type View = "founder" | "demand" | "business" | "benita" | "overview" | "people" | "agents" | "check" | "cards" | "health" | "try";
 type QueueKind = "reviews" | "listings" | "businesses" | "scams";
 
 interface Metrics {
@@ -159,6 +159,7 @@ function Console({ token, onSignOut }: { token: string; onSignOut: () => void })
   const waiting = metrics ? metrics.toCheck.reviews + metrics.toCheck.listings + metrics.toCheck.businesses + metrics.toCheck.scamReports : 0;
   const nav: { key: View; label: string; badge?: number }[] = [
     { key: "founder", label: "Founder" },
+    { key: "demand", label: "What's in demand" },
     { key: "business", label: "Business" },
     { key: "benita", label: "Ask Benita" },
     { key: "overview", label: "Overview" },
@@ -186,6 +187,7 @@ function Console({ token, onSignOut }: { token: string; onSignOut: () => void })
       <main className={styles.main}>
         {error ? <p className={styles.error} role="alert">{error}</p> : null}
         {view === "founder" ? <Founder api={api} /> : null}
+        {view === "demand" ? <Demand api={api} /> : null}
         {view === "business" ? <BusinessView api={api} /> : null}
         {view === "people" ? <People api={api} /> : null}
         {view === "agents" ? <Agents api={api} /> : null}
@@ -452,6 +454,74 @@ function Founder({ api }: { api: Api }) {
           <Line label="Database size" value={`${n("dbMb")} MB of 500 MB (free plan)`} />
         </section>
       </div>
+    </>
+  );
+}
+
+interface DemandRow { service: string; asks: number; notFound: number; helpRequests: number; helpers: number; towns: string[] }
+interface DemandReportView {
+  days: number;
+  city: string | null;
+  totals: { searches: number; helpRequests: number; jobAdverts: number };
+  services: DemandRow[];
+  gaps: DemandRow[];
+  skillsWanted: { label: string; count: number }[];
+}
+
+/** What people ask TrustHub for, what they could not find, and which skills employers want: where the opportunities are. */
+function Demand({ api }: { api: Api }) {
+  const [days, setDays] = useState(30);
+  const [town, setTown] = useState("");
+  const [query, setQuery] = useState("");
+  const [report, setReport] = useState<DemandReportView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    void api<{ report: DemandReportView }>(`/api/admin/demand?days=${days}${query ? `&city=${encodeURIComponent(query)}` : ""}`)
+      .then((body) => { setReport(body.report); setError(null); })
+      .catch((failure) => setError(failure instanceof Error ? failure.message : "Demand unavailable."));
+  }, [api, days, query]);
+  const where = report?.city ?? "all of Zimbabwe";
+  return (
+    <>
+      <header className={styles.head}>
+        <div><h1>What&apos;s in demand</h1><p className={styles.muted}>Counted from what people asked TrustHub for, and from job adverts. Use it to see which services and skills to go into.</p></div>
+        <form onSubmit={(event) => { event.preventDefault(); setQuery(town.trim()); }} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <input aria-label="Town" placeholder="Town (blank for all)" value={town} onChange={(event) => setTown(event.target.value)} />
+          <select aria-label="Period" value={days} onChange={(event) => setDays(Number(event.target.value))}>
+            <option value={7}>Last 7 days</option><option value={30}>Last 30 days</option><option value={90}>Last 90 days</option>
+          </select>
+          <button type="submit">Show</button>
+        </form>
+      </header>
+      {error ? <p className={styles.error} role="alert">{error}</p> : null}
+      {report ? (
+        <>
+          <section className={styles.kpis}>
+            <Kpi label="Searches" value={report.totals.searches} note={`in ${where}, last ${report.days} days`} />
+            <Kpi label="Help requests" value={report.totals.helpRequests} note="people asking for someone to do a job" />
+            <Kpi label="Job adverts" value={report.totals.jobAdverts} note="employers looking for skills" />
+          </section>
+          <div className={styles.row}>
+            <section className={styles.panel} style={{ flex: "2 1 420px" }}>
+              <h2>Services people ask for</h2>
+              {report.services.length ? (
+                <div className={styles.tableWrap}><table className={styles.table}>
+                  <thead><tr><th>Service</th><th>Asked</th><th>Not found</th><th>Help requests</th><th>Helpers</th><th>Towns</th></tr></thead>
+                  <tbody>{report.services.map((row) => (
+                    <tr key={row.service}><td>{row.service}</td><td>{row.asks}</td><td>{row.notFound}</td><td>{row.helpRequests}</td><td>{row.helpers}</td><td>{row.towns.slice(0, 3).join(", ")}{row.towns.length > 3 ? ` +${row.towns.length - 3}` : ""}</td></tr>
+                  ))}</tbody>
+                </table></div>
+              ) : <p className={styles.empty}>No searches yet in this period. This fills up as people use the bot.</p>}
+            </section>
+            <section className={styles.panel} style={{ flex: "1 1 280px" }}>
+              <h2>Gaps: asked for, not available</h2>
+              {report.gaps.length ? <ul>{report.gaps.map((row) => <li key={row.service}><b>{row.service}</b>: {row.notFound ? `${row.notFound} found nothing` : ""}{row.notFound && row.helpRequests && !row.helpers ? ", " : ""}{row.helpRequests && !row.helpers ? `${row.helpRequests} help request${row.helpRequests === 1 ? "" : "s"}, no helpers yet` : ""}</li>)}</ul> : <p className={styles.empty}>No gaps found yet.</p>}
+              <h2 style={{ marginTop: 16 }}>Skills employers want</h2>
+              {report.skillsWanted.length ? <ul>{report.skillsWanted.map((item) => <li key={item.label}>{item.label}: {item.count}</li>)}</ul> : <p className={styles.empty}>No job adverts in this period.</p>}
+            </section>
+          </div>
+        </>
+      ) : !error ? <p className={styles.muted}>Loading…</p> : null}
     </>
   );
 }

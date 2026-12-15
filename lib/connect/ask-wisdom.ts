@@ -24,7 +24,7 @@ function systemPrompt(assistantName: string): string {
     "When you mention a result from benitaResults, say its trust label in plain words (for example: found online, not checked by TrustHub). Quote publicFacts with their date.",
     "When you use a headline from news, name its source (for example: says NewsDay) and give its link once; never add details the headline and summary do not contain.",
     "townSignals are typical asking prices from TrustHub listings (rents, cars) and money facts with their previous value; say they are asking prices, not guarantees.",
-    "For advice questions (starting a business, what sells, what is in demand, where to live), reason like a sharp local consultant: use searchedButNotFound (unmet demand), mostSearched, typicalPrices, townSignals rents and car prices, news and matching listings; give two or three concrete suggestions for that town with the numbers that support them, plus one honest risk.",
+    "For advice questions (starting a business, what sells, what is in demand, where to live), reason like a sharp local consultant: use searchedButNotFound (unmet demand), mostSearched, demand (services asked for, gaps with no helpers, skills employers want), typicalPrices, townSignals rents and car prices, news and matching listings; give two or three concrete suggestions for that town with the numbers that support them, plus one honest risk.",
     "Talk like a friendly, well-informed neighbour having a good conversation: start with the answer, add one useful insight, and end with a short question or tip that keeps the chat going.",
     "If the data is too thin to answer, say so with a light touch and suggest one practical next step.",
     "Write for WhatsApp: plain sentences, at most 130 words and under 800 characters, no markdown headings, no tables.",
@@ -35,7 +35,7 @@ function systemPrompt(assistantName: string): string {
 /** Everything TrustHub and Benita hold that bears on a question. Wisdom, the app, the owner's page and admin all read this. */
 export async function gatherAskData(store: ConnectStore, question: string, city: string | null) {
     const words = keywords(question);
-    const [pulse, listings, businesses, benita, facts, news, signals, websites] = await Promise.all([
+    const [pulse, listings, businesses, benita, facts, news, signals, websites, demand] = await Promise.all([
       city ? store.areaPulse(city, 30).catch(() => null) : Promise.resolve(null),
       store.searchListings({ intents: ["offering", "seeking", "recruiting", "job_seeking"], words, city, limit: 8 }).catch(() => []),
       words[0] ? store.searchDirectory(words[0], city, 8).catch(() => []) : Promise.resolve([]),
@@ -44,6 +44,7 @@ export async function gatherAskData(store: ConnectStore, question: string, city:
       store.news ? store.news({ text: question, town: city, limit: 5 }).catch(() => []) : Promise.resolve([]),
       city && store.signals ? store.signals(city).catch(() => null) : Promise.resolve(null),
       store.sourceWebsites ? store.sourceWebsites().catch(() => []) : Promise.resolve([]),
+      store.demand ? store.demand(city, 30).catch(() => null) : Promise.resolve(null),
     ]);
     const data = {
       city: city ?? "not given",
@@ -55,6 +56,8 @@ export async function gatherAskData(store: ConnectStore, question: string, city:
       benitaResults: benita.map((item) => ({ name: item.name, kind: item.kind, category: item.category ?? item.subcategory, price: item.priceText, area: item.area, city: item.city, trust: item.tierLabel, website: item.website, link: item.sourceUrl })),
       news: news.map((item) => ({ headline: item.title, summary: item.summary, source: item.source, date: item.publishedAt?.slice(0, 10) ?? null, link: item.url })),
       townSignals: signals,
+      // Counted from TrustHub's own records over 30 days: services asked for (and not found), help requested, and roles employers advertised.
+      demand: demand ? { servicesAskedFor: demand.services.slice(0, 8).map(({ service, asks, notFound, helpRequests, helpers }) => ({ service, asks, notFound, helpRequests, helpersAvailable: helpers })), gaps: demand.gaps.slice(0, 5).map((item) => item.service), skillsEmployersWant: demand.skillsWanted, jobAdvertsCounted: demand.totals.jobAdverts } : null,
       publicFacts: facts.map((fact) => ({ fact: fact.label, value: fact.value ?? fact.valueText, unit: fact.unit, currency: fact.currency, asOf: fact.effectiveFrom, source: fact.sourceKey })),
     };
     return data;

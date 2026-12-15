@@ -996,14 +996,15 @@ export class ConnectJourneys {
   }
 
   private async pulse(city: string, context?: ConnectContext): Promise<ConnectReply> {
-    const [pulse, signals, news] = await Promise.all([
+    const [pulse, signals, news, demand] = await Promise.all([
       this.store.areaPulse(city, 7).catch(() => null),
       this.store.signals ? this.store.signals(city).catch(() => null) : Promise.resolve(null),
       this.store.news ? this.store.news({ town: city, topics: ["prices", "fuel", "money", "power_water", "jobs", "housing", "transport", "scams", "council"], limit: 3 }).catch(() => []) : Promise.resolve([]),
+      this.store.demand ? this.store.demand(city, 30).catch(() => null) : Promise.resolve(null),
     ]);
     const firstName = firstNameOf(context?.profileName);
     const greeting = `Hey${firstName ? ` ${firstName}` : ""}! ${context?.assistantName ?? "Wisdom"} here with the latest 👇`;
-    const reply = intelligenceBrief(city, greeting, signals, news, pulse);
+    const reply = intelligenceBrief(city, greeting, signals, news, pulse, demand);
     return { reply, interactive: buttons(reply.length > 1024 ? `That's ${city} right now. Ask me anything, or pick an option.` : reply, [["btn.change_area", "Change area"], ["btn.menu", "Main menu"]]), state: { flow: "area", step: "shown", data: { city } }, action: "answer" };
   }
 

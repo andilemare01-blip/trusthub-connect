@@ -145,6 +145,54 @@ export function benitaReply(results: BenitaResult[], what: string, city: string 
   return lines.join("\n");
 }
 
+const fold = (value: string | null | undefined) => (value ?? "").toLocaleLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/** Whether a result is in the asked-for suburb, judged by its area or, failing that, its street address. */
+export function inArea(result: Pick<BenitaResult, "area" | "address">, area: string): boolean {
+  const wanted = fold(area);
+  if (!wanted) return false;
+  const words = (value: string | null) => ` ${fold(value)} `;
+  return words(result.area).includes(` ${wanted} `) || words(result.address).includes(` ${wanted} `);
+}
+
+/** Same-suburb results first, the rest after, each group keeping its order. */
+export function sortByArea<T extends Pick<BenitaResult, "area" | "address">>(results: T[], area: string | null | undefined): T[] {
+  if (!area) return results;
+  return [...results.filter((result) => inArea(result, area)), ...results.filter((result) => !inArea(result, area))];
+}
+
+/**
+ * A reply that never implies a result is somewhere it is not, or is a trade it is not.
+ * Results in the asked-for suburb are headed with that suburb. Results from elsewhere
+ * in the town are introduced as such, and each line keeps its own suburb. A result
+ * that is only a related trade ("panel beater" for "mechanic") says so on its line.
+ */
+export function benitaAreaReply(results: BenitaResult[], what: string, place: { area?: string | null; city: string }, related: ReadonlySet<string> = new Set()): string {
+  const label = (result: BenitaResult, index: number) => {
+    const line = benitaLine(result, index);
+    if (!related.has(result.id)) return line;
+    const trade = result.category ?? result.subcategory;
+    return `${line}\n   _Related${trade ? `: ${cut(trade, 30)}` : ""}, not exactly a ${cut(what, 30)}_`;
+  };
+  const area = place.area?.trim() || null;
+  const here = area ? results.filter((result) => inArea(result, area)) : results;
+  const elsewhere = area ? results.filter((result) => !inArea(result, area)) : [];
+  const lines: string[] = [];
+  let index = 0;
+  if (here.length) {
+    lines.push(`Here's what I found for *${cut(what, 40)}* in ${area ? `${area}, ` : ""}${place.city}:`, "", ...here.map((result) => label(result, index++)));
+  }
+  if (elsewhere.length) {
+    if (lines.length) lines.push("");
+    lines.push(
+      here.length ? `*Elsewhere in ${place.city}:*` : `I couldn't find a *${cut(what, 40)}* in ${area} yet. These are in other parts of ${place.city}, so check the area before you go:`,
+      "", ...elsewhere.map((result) => label(result, index++)),
+    );
+  }
+  if (results.some((result) => result.tier === "discovered")) lines.push("", "Results marked *Found online* come from public websites and directories. TrustHub hasn't checked them, so confirm before you pay anything.");
+  return lines.join("\n");
+}
+
 // ------------------------------------------------------------------ public facts
 
 const FUEL = /\b(fuel|petrol|diesel|blend|e20|lpg|gas price|zera)\b/i;

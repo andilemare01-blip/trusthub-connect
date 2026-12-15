@@ -8,6 +8,7 @@ import type { NewsItem, PersonSummary, TownSignals } from "./store.ts";
 import type { AccountLinkResult, AreaPulse, ConnectStore, CreditReason, DirectoryBusiness, IdentityActivity, Listing, ListingQuery, NewBusinessSubmission, NewListing, NewReview, ReviewCard, ReviewItem, ReviewQuery, ScamSummary, SearchLogEntry } from "./store.ts";
 import { median, reviewMatches } from "./store.ts";
 import { liveFacts } from "./cards.ts";
+import { buildDemandReport, type DemandReport } from "../demand/report.ts";
 import { listingPrice, refineListings } from "./store.ts";
 import { benitaFacts, benitaSearch, type BenitaFact, type BenitaQuery, type BenitaResult, type BenitaRpcClient } from "../benita/index.ts";
 
@@ -308,6 +309,24 @@ export class SupabaseConnectStore implements ConnectStore {
     const found = rows(await this.db.from("connect_search_log").select("city").eq("whatsapp_identity_id", identity(identityId))
       .not("city", "is", null).order("created_at", { ascending: false }).limit(1), "Read last city");
     return text(found[0]?.city);
+  }
+
+  async demand(city: string | null, days: number): Promise<DemandReport> {
+    const from = since(days);
+    const inCity = <T extends { ilike(column: string, pattern: string): T }>(query: T) => (city ? query.ilike("city", like(city)) : query);
+    const [searches, needs, helpers, jobs] = await Promise.all([
+      inCity(this.db.from("connect_search_log").select("category,city,result_count").gte("created_at", from).not("category", "is", null)).limit(5000),
+      inCity(this.db.from("connect_needs").select("service_label,city").gte("created_at", from)).limit(5000),
+      inCity(this.db.from("connect_helpers").select("service_label,city").eq("status", "active")).limit(5000),
+      inCity(this.db.from("trusthub_connect_listings").select("title").eq("intent", "recruiting").in("status", ["approved", "pending"]).gte("created_at", from)).limit(5000),
+    ]);
+    return buildDemandReport({
+      days, city,
+      searches: rows(searches, "Read demand searches").map((row) => ({ category: text(row.category), city: text(row.city), resultCount: Number(row.result_count ?? 0) })),
+      needs: rows(needs, "Read demand needs").map((row) => ({ service: text(row.service_label), city: text(row.city) })),
+      helpers: rows(helpers, "Read demand helpers").map((row) => ({ service: text(row.service_label), city: text(row.city) })),
+      jobTitles: rows(jobs, "Read demand job adverts").map((row) => String(row.title ?? "")).filter(Boolean),
+    });
   }
 
   async areaPulse(city: string, days: number): Promise<AreaPulse> {

@@ -3,6 +3,7 @@
  * The brief mixes Benita's facts (fuel, the ZiG rate), news headlines about prices, jobs and services,
  * and signals from TrustHub's own data (typical rents, car prices, jobs, what people search for).
  */
+import type { DemandReport } from "../demand/report.ts";
 import type { AreaPulse, NewsItem, TownSignals } from "./store.ts";
 
 const money = (value: number) => `$${Math.round(value).toLocaleString("en-US")}`;
@@ -42,7 +43,7 @@ export function newsLine(item: NewsItem, index: number): string {
 }
 
 /** The Community intelligence brief for a town. */
-export function intelligenceBrief(city: string, greeting: string, signals: TownSignals | null, news: NewsItem[], pulse: AreaPulse | null): string {
+export function intelligenceBrief(city: string, greeting: string, signals: TownSignals | null, news: NewsItem[], pulse: AreaPulse | null, demand: DemandReport | null = null): string {
   const sections: string[] = [`${greeting}\n\n*${city}: what's happening* 📊`];
   const moneyNow = moneyLines(signals);
   if (moneyNow.length) sections.push(["💵 *Money today*", ...moneyNow].join("\n"));
@@ -51,6 +52,9 @@ export function intelligenceBrief(city: string, greeting: string, signals: TownS
   if (signals?.cars.length) sections.push(["🚗 *Car prices asked*", signals.cars.slice(0, 4).map((car) => `${carName(car.model)} ~${money(car.median)}`).join(" · ")].join("\n"));
   if (signals?.jobsTotal) sections.push(`💼 *Jobs*: ${signals.jobsTotal.toLocaleString("en-US")} openings listed right now. Tap Main menu → Jobs to look.`);
   if (pulse?.topSearches.length) sections.push(["🔎 *People here are looking for*", pulse.topSearches.slice(0, 3).map((item) => item.label).join(" · ")].join("\n"));
+  const helpAsked = demand?.services.filter((item) => item.helpRequests > 0).slice(0, 3) ?? [];
+  if (helpAsked.length) sections.push(["🙋 *Help people asked for*", helpAsked.map((item) => `${item.service} (${item.helpRequests})`).join(" · ")].join("\n"));
+  if (demand?.skillsWanted.length) sections.push(["🎓 *Skills employers want*", demand.skillsWanted.slice(0, 4).map((item) => `${item.label} (${item.count})`).join(" · "), `_From ${demand.totals.jobAdverts.toLocaleString("en-US")} job adverts in the last ${demand.days} days._`].join("\n"));
   if (pulse?.notFound.length) sections.push(`💡 *Wanted, but nobody listed*: ${pulse.notFound.slice(0, 3).map((item) => item.label).join(" · ")}. A business opportunity!`);
   if (sections.length === 1) sections.push(`It's early days for ${city}: I don't have enough news, prices or searches here yet. Every search people make helps build this picture.`);
   sections.push(`Ask me anything about prices, money or ${city}: *is bread going up?*, *rent in Avondale*, *any news on ZESA?*`);

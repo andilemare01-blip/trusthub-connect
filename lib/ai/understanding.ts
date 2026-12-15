@@ -1,4 +1,5 @@
 import { isAdviceQuestion } from "../connect/brain.ts";
+import { cleanTown, plausiblePlaceName } from "../connect/parse.ts";
 import type { NormalizedRequest } from "../answer-resolution/types.ts";
 import type { DetectedContribution } from "../contributions/detection.ts";
 import { detectContribution } from "../contributions/detection.ts";
@@ -135,7 +136,8 @@ export class AiAssistedUnderstandingProvider implements ConversationUnderstandin
     const recommendation = parsed.wants_recommendation === true;
     const request: NormalizedRequest = {
       text: text.trim(), intent: recommendation ? "find_provider" : "find_business", category,
-      location: { country: "Zimbabwe", city: clean(parsed.city), area: clean(parsed.area) },
+      // The AI's town is checked, never trusted: "I said in chinhoyi" becomes Chinhoyi, and nonsense becomes no town, so the bot asks.
+      location: { country: "Zimbabwe", city: cleanTown(clean(parsed.city), text), area: clean(parsed.area) && plausiblePlaceName(clean(parsed.area)) ? clean(parsed.area) : null },
       questionType: recommendation ? "provider_recommendation" : "business_discovery",
     };
     return { ...build(text, request), source: "ai_assisted", aiProviderStatus: "used" };

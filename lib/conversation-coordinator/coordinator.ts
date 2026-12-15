@@ -51,7 +51,7 @@ import { correctTown, parsePlace } from "../connect/parse.ts";
 import { unclearLine } from "../connect/persona.ts";
 import { suggestRoutes, type RouteSuggestion } from "../connect/intent-classifier.ts";
 import type { ConnectRoute } from "../connect/intent-routes.ts";
-import { benitaLine, benitaReply, factIntent, factReply, type BenitaResult } from "../benita/index.ts";
+import { benitaAreaReply, benitaLine, benitaReply, factIntent, factReply, sortByArea, type BenitaResult } from "../benita/index.ts";
 import type { EvidenceItem } from "../answer-resolution/types.ts";
 import { databaseFilterTerms, serviceMatchIntent } from "../discovery/service-taxonomy.ts";
 
@@ -142,6 +142,13 @@ export function withKnownTown(request: NormalizedRequest): NormalizedRequest {
   const place = parsePlace(typed);
   if (!place.city || !place.area || place.city.toLocaleLowerCase() === typed.toLocaleLowerCase()) return request;
   return { ...request, location: { ...request.location, city: place.city, area: request.location?.area ?? place.area, country: request.location?.country ?? "Zimbabwe" } };
+}
+
+/** Whether a result is plainly the trade asked for, by its name, category or subcategory. */
+export function plainlyMatches(result: Pick<BenitaResult, "name" | "category" | "subcategory">, request: NormalizedRequest): boolean {
+  const terms = requestTerms(request).filter((term) => term.length >= 4);
+  const haystack = `${result.name} ${result.category ?? ""} ${result.subcategory ?? ""}`.toLocaleLowerCase();
+  return terms.some((term) => haystack.includes(term));
 }
 
 /** The words that mean what was asked for: "hotel" also means lodge, motel, guest house. */
@@ -537,7 +544,8 @@ export class ConversationCoordinator {
     const extra = wider.filter((found) => !own.has(nameKey(found.name))).slice(0, 3);
     const benitaLeads = (emptyDirectory || offTopicOnly) && wider.length > 0;
     if (benitaLeads) {
-      reply = `${benitaReply(wider, searched!.category!, searched!.location!.area ? `${searched!.location!.area}, ${searched!.location!.city}` : searched!.location!.city!)}\n\n${communityAsk(searched!)}\n\n${OUTCOME_FOLLOW_UP}`;
+      const related = new Set(wider.filter((found) => !plainlyMatches(found, searched!)).map((found) => found.id));
+      reply = `${benitaAreaReply(wider, searched!.category!, { area: searched!.location!.area, city: searched!.location!.city! }, related)}\n\n${communityAsk(searched!)}\n\n${OUTCOME_FOLLOW_UP}`;
       interactive = withButtons(reply, [["btn.helped", "It helped"], ["btn.no_luck", "No luck"], ["menu.add_business", "Add a business"]]);
       action = "answer";
       nextState = "answer_uncertain";
@@ -594,11 +602,12 @@ export class ConversationCoordinator {
     const extraTerms = requestTerms(request).filter((term) => term !== request.category?.toLocaleLowerCase()).slice(0, 8);
     const text = [request.entityName, request.category, request.serviceConcept].filter(Boolean).join(" ") || request.text;
     try {
-      const found = await this.connect.store.benitaSearch({ text, city: request.location?.city ?? null, limit: 8, kinds: ["place"], extraTerms });
+      // A wider pool, so results in the asked-for suburb can be brought to the top rather than cut off.
+      const found = await this.connect.store.benitaSearch({ text, city: request.location?.city ?? null, limit: request.location?.area ? 20 : 8, kinds: ["place"], extraTerms });
       // Keep the results that are plainly the thing asked for ("Aquaseal Plumbers", not "Laundry Mart"), when there are any.
-      const terms = requestTerms(request).filter((term) => term.length >= 4);
-      const plain = found.filter((result) => terms.some((term) => `${result.name} ${result.category ?? ""} ${result.subcategory ?? ""}`.toLocaleLowerCase().includes(term)));
-      return (plain.length ? plain : found).slice(0, 5);
+      // When there are none, the related ones are kept and the reply labels each as related.
+      const plain = found.filter((result) => plainlyMatches(result, request));
+      return sortByArea(plain.length ? plain : found, request.location?.area).slice(0, 5);
     } catch (error) {
       console.error(JSON.stringify({ event: "benita.search_failed", errorType: error instanceof Error ? error.name : "unknown" }));
       return [];

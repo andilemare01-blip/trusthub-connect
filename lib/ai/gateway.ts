@@ -20,6 +20,10 @@ export interface AiRequest {
   system: string;
   user: string;
   json?: boolean;
+  /** Earlier turns of the conversation, oldest first; the model reads them before `user`. */
+  history?: { role: "user" | "assistant"; content: string }[];
+  /** 0 for extraction (the default); higher for natural conversation. */
+  temperature?: number;
 }
 
 const CHARS_PER_TOKEN = 3;
@@ -58,7 +62,8 @@ export class AiGateway {
     if (!this.status.enabled || this.tripped) return { ok: false, reason: "disabled" };
     const { config } = this.status;
     if (this.inFlight.has(request.key)) return { ok: false, reason: "duplicate" };
-    const inputTokens = Math.ceil((request.system.length + request.user.length) / CHARS_PER_TOKEN);
+    const historyChars = (request.history ?? []).reduce((sum, turn) => sum + turn.content.length, 0);
+    const inputTokens = Math.ceil((request.system.length + request.user.length + historyChars) / CHARS_PER_TOKEN);
     if (inputTokens > config.maxInputTokens) return { ok: false, reason: "too_large" };
     const worstCase = Math.ceil(inputTokens * config.inputUsdPerMillion + config.maxOutputTokens * config.outputUsdPerMillion);
     this.inFlight.add(request.key);
@@ -129,12 +134,12 @@ export class AiGateway {
         headers,
         body: JSON.stringify({
           model,
-          temperature: 0,
+          temperature: request.temperature ?? 0,
           // Free models cost nothing, so they get room to think before answering; paid models keep the strict limit.
           max_tokens: config.inputUsdPerMillion === 0 && config.outputUsdPerMillion === 0 ? config.maxOutputTokens + 2500 : config.maxOutputTokens,
           // Free "thinking" models can spend the whole budget reasoning and return no answer: keep reasoning short and out of the reply.
           reasoning: { effort: "low", exclude: true },
-          messages: [{ role: "system", content: request.system }, { role: "user", content: request.user }],
+          messages: [{ role: "system", content: request.system }, ...(request.history ?? []), { role: "user", content: request.user }],
           ...(request.json ? { response_format: { type: "json_object" } } : {}),
         }),
         signal: controller.signal,

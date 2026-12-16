@@ -88,6 +88,6 @@ test("a message the rules miss still offers Ask Wisdom instead of a dead end", a
   const { say } = chat();
   await say("Hi");
   const reply = await say("zzz qqq");
-  const buttons = reply.interactive && "buttons" in reply.interactive ? reply.interactive.buttons.map((item) => item.title) : [];
+  const buttons = reply.interactive && "buttons" in reply.interactive ? (reply.interactive.buttons ?? []).map((item) => item.title) : [];
   assert.ok(buttons.includes("Ask Wisdom") || !/not sure what you mean/.test(reply.reply), JSON.stringify(reply.reply));
 });

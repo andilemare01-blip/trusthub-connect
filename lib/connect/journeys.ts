@@ -17,6 +17,7 @@ import { clip, clipText, isMenuCommand, menuInteractive, menuText, resolveMenuSe
 import { categorise, correctTown, keywords, listingTitle, maskPhone, parseCardCode, parseCheckedPhone, parsePlace, parsePrice, reminderTime, reviewDelay } from "./parse.ts";
 import { goodbyeLine, handoverLine, humourLine, smalltalkLine, styleFor, thanksLine } from "./persona.ts";
 import { askOpener } from "./phrasebook.ts";
+import type { ChatTurn, ConversationalAnswerer } from "./ask-wisdom.ts";
 import { firstNameOf, momentOf, voiceLine } from "./voice.ts";
 import { parseLocalSearchRequest } from "../whatsapp/intent-parser.ts";
 import { benitaLine } from "../benita/index.ts";
@@ -39,6 +40,8 @@ export interface ConnectContext {
   handoverFrom?: string | null;
   /** The sender's own number; stored on listings they post so buyers can reach them. */
   senderPhoneForListing?: string | null;
+  /** The recent conversation, oldest first, without the message being answered; the conversation brain reads it. */
+  history?: ChatTurn[];
 }
 
 /** Answers a deep question from TrustHub data; null when it could not answer. Injected so tests need no AI. */
@@ -194,12 +197,15 @@ export class ConnectJourneys {
   private readonly now: () => Date;
   /** Needs reaching helpers ("I need a plumber" / "I'm a plumber"); absent where it is not wired, e.g. older tests. */
   private readonly helpers?: HelpersNetwork;
+  /** The conversation brain: talks, answers and thinks problems through with the whole chat in view. */
+  private readonly conversational?: ConversationalAnswerer;
 
-  constructor(store: ConnectStore, answerer?: DeepQuestionAnswerer, now: () => Date = () => new Date(), helpers?: HelpersNetwork) {
+  constructor(store: ConnectStore, answerer?: DeepQuestionAnswerer, now: () => Date = () => new Date(), helpers?: HelpersNetwork, conversational?: ConversationalAnswerer) {
     this.store = store;
     this.answerer = answerer;
     this.now = now;
     this.helpers = helpers;
+    this.conversational = conversational;
   }
 
   private async linkAccount(code: string, context: ConnectContext, state: ConnectJourneyState | null): Promise<ConnectReply> {
@@ -275,7 +281,14 @@ export class ConnectJourneys {
         }
       }
       const social = this.socialReply(message, context);
-      if (social) return social;
+      if (social) {
+        // With the conversation brain, small talk is a real conversation; the library line stays as the fallback.
+        if (this.conversational && social.action !== "show_menu") {
+          const talked = await this.converse(message, context).catch(() => null);
+          if (talked) return talked;
+        }
+        return social;
+      }
       // "review Clevers Hotel" / "I want to rate Sunny Bakery" starts a review of that business.
       const toReview = /^(?:i want to |let me |can i )?(?:review|rate|write a review (?:for|of|about))\s+(.{3,80})$/i.exec(message)?.[1];
       if (toReview && !/\b(?:reviews|say|said|think)\b/i.test(toReview)) return await this.findForReview(toReview, context);
@@ -930,6 +943,10 @@ export class ConnectJourneys {
    * Returns null only when there is no data at all and no AI, so the caller can fall back.
    */
   async brainAnswer(question: string, context: ConnectContext, earlier?: { question: string; answer: string; city: string } | null): Promise<ConnectReply | null> {
+    if (this.conversational) {
+      const talked = await this.converse(question, context).catch(() => null);
+      if (talked) return talked;
+    }
     const city = parsePlace(question).city ?? earlier?.city ?? (context.identityId ? await this.store.lastCity(context.identityId).catch(() => null) : null) ?? "Harare";
     const reference = `${context.providerMessageId ?? `local:brain:${this.now().getTime()}`}:brain`;
     // A follow-up carries the last exchange, so "what about Bulawayo?" or "tell me more" continues the conversation.
@@ -951,6 +968,31 @@ export class ConnectJourneys {
     }
     const reply = `${body}\n\n_Ask me a follow-up, or tap Community intelligence for ${city}'s latest._`;
     return { reply, interactive: buttons(reply, [["menu.area", "Community intel"], ["menu.find", "Find a business"], ["btn.menu", "Main menu"]]), state: { flow: "brain", step: "followup", data: { question: clip(question, 300), answer: clip(body, 900), city } }, action: "answer" };
+  }
+
+  /**
+   * One turn with the conversation brain. Conversation is free; a real answer (advice, an explanation,
+   * working through a problem) uses 1 credit, taken only after the answer exists. With no credits left,
+   * the answer is held back and the person is shown how to earn more.
+   */
+  private async converse(message: string, context: ConnectContext): Promise<ConnectReply | null> {
+    if (!this.conversational) return null;
+    const city = parsePlace(message).city ?? (context.identityId ? await this.store.lastCity(context.identityId).catch(() => null) : null);
+    const reference = `${context.providerMessageId ?? `local:talk:${this.now().getTime()}`}`;
+    const out = await this.conversational({ message, history: context.history ?? [], city, assistantName: context.assistantName, firstName: firstNameOf(context.profileName), key: reference });
+    if (!out) return null;
+    const keepTalking: [string, string][] = [["menu.find", "Find a business"], ["btn.menu", "Main menu"]];
+    if (!out.substantive || !context.identityId) {
+      return { reply: out.text, interactive: buttons(out.text, keepTalking), state: { flow: "brain", step: "followup", data: { question: clip(message, 300), answer: clip(out.text, 900), city: city ?? "" } }, action: "answer" };
+    }
+    const balance = await this.store.creditBalance(context.identityId);
+    if (balance < 1) {
+      const body = "That's a proper question, and I'd love to dig into it, but you're out of credits. You earn 1 free credit for every review, business or listing you add.";
+      return { reply: body, interactive: buttons(body, [["menu.review", "Rate or review"], ["menu.add_business", "Add a business"], ["btn.menu", "Main menu"]]), state: null, action: "answer" };
+    }
+    const spent = await this.store.addCredits(context.identityId, -1, "deep_question", `${reference}:talk`);
+    const reply = `${clipText(out.text, 1400)}\n\n_1 credit used · ${spent.balance} left_`;
+    return { reply, interactive: buttons(reply, keepTalking), state: { flow: "brain", step: "followup", data: { question: clip(message, 300), answer: clip(out.text, 900), city: city ?? "" } }, action: "answer" };
   }
 
   /** The reply to "what should I call you?": a name is saved; Skip or a real request moves on. */
@@ -975,6 +1017,12 @@ export class ConnectJourneys {
 
   /** After a brain answer: a follow-up continues the conversation; anything else is a new request. */
   private async brainFollowUp(state: ConnectJourneyState, text: string, context: ConnectContext): Promise<ConnectReply> {
+    // With the conversation brain, a reply keeps the conversation going unless it is plainly a search for a business.
+    if (this.conversational) {
+      const search = parseLocalSearchRequest(text);
+      if (search?.category && !isAdviceQuestion(text) && !isOpenQuestion(text)) return { reply: "", state: null, action: "answer", pass: true };
+      return (await this.converse(text, context).catch(() => null)) ?? { reply: "", state: null, action: "answer", pass: true };
+    }
     const followUp = /^(?:what about|how about|and (?:in|for|what|how)|also|more|tell me more|go on|why|explain|elaborate|what else|anything else|which (?:one|is)|how (?:much|many|long|do|can)|is (?:it|that|there)|are there|should i|can i|ok(?:ay)?,? (?:what|how|and))\b/i.test(text.trim())
       || isOpenQuestion(text) || isIntelligenceQuestion(text);
     if (!followUp || parseLocalSearchRequest(text)?.category && !isAdviceQuestion(text) && !/^(?:what about|how about)\b/i.test(text.trim())) return { reply: "", state: null, action: "answer", pass: true };
@@ -1058,7 +1106,9 @@ export class ConnectJourneys {
   private async startAsk(context: ConnectContext, conversational: boolean): Promise<ConnectReply> {
     const balance = context.identityId ? await this.store.creditBalance(context.identityId).catch(() => 0) : 0;
     const opening = conversational ? "Sure, ask away! What would you like to know?" : "Ask me anything about businesses, prices or your area.";
-    const body = this.answerer
+    const body = this.conversational
+      ? `${opening}\n\nChatting and searches like *plumber in Avondale* are free. A real answer, like advice or working through a problem, uses 1 credit after I've answered. You have ${balance}.`
+      : this.answerer
       ? `${opening}\n\nSimple searches like *plumber in Avondale* are always free. Deeper questions use 1 credit, and you're only charged when I answer. You have ${balance}.`
       : `${opening}\n\nSimple searches like *plumber in Avondale* are always free.`;
     return { reply: body, state: { flow: "ask", step: "question", data: {} }, action: "start_journey" };
@@ -1071,6 +1121,10 @@ export class ConnectJourneys {
       if (isSearchLike(text)) return { reply: "", state: null, action: "answer", pass: true };
       // "Yes" or "ok" is not a question yet.
       if (text.trim().length < 8 || chose(text, "yes", ...YES, ...NO)) return { reply: "Go ahead, what's your question? For example: *What's the best area in Harare to open a hardware shop?*", state, action: "clarify" };
+      if (this.conversational) {
+        const talked = await this.converse(text, context).catch(() => null);
+        if (talked) return talked;
+      }
       if (!this.answerer || !context.identityId) return this.deepUnavailable();
       const balance = await this.store.creditBalance(context.identityId);
       if (balance < 1) {

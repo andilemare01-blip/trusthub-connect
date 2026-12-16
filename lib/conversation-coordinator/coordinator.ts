@@ -326,6 +326,13 @@ export class ConversationCoordinator {
       assistantName: conversation.assistantName ?? "Wisdom",
       handoverFrom,
       senderPhoneForListing: turn.senderPhoneNumber ?? null,
+      // The last 12 messages before this one, so the conversation brain can follow the chat.
+      history: conversation.messages
+        .filter((message) => message.text?.trim() && (!turn.providerMessageId || message.providerMessageId !== turn.providerMessageId))
+        .slice(-13)
+        .filter((message, index, all) => !(index === all.length - 1 && message.direction === "inbound" && message.text === turn.text))
+        .slice(-12)
+        .map((message) => ({ role: message.direction === "inbound" ? "user" as const : "assistant" as const, content: message.text })),
     };
 
     // 1. The guided Connect journeys run first: welcome, menu, review cards and every flow in progress.

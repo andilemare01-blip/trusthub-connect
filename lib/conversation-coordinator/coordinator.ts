@@ -83,7 +83,8 @@ function unclearReply(assistantName: string, text: string): { reply: string; int
   const seen = new Set<string>();
   const unique = choices.filter(([id]) => (seen.has(id) ? false : (seen.add(id), true)));
   const body = unique.length ? `${unclearLine(assistantName)}\n\nDid you mean one of these?` : unclearLine(assistantName);
-  const buttonItems: [string, string][] = [...unique.slice(0, 2), ["btn.menu", "Main menu"]];
+  // Ask Wisdom is always on offer, so a message the rules missed still has somewhere to go.
+  const buttonItems: [string, string][] = [...unique.filter(([id]) => id !== "menu.ask").slice(0, 1), ["menu.ask", "Ask Wisdom"], ["btn.menu", "Main menu"]];
   return { reply: body, interactive: { type: "button", body: clipText(body, 1024), buttons: buttonItems.map(([id, title]) => ({ id, title: clip(title, 20) })) } };
 }
 
@@ -325,6 +326,13 @@ export class ConversationCoordinator {
       assistantName: conversation.assistantName ?? "Wisdom",
       handoverFrom,
       senderPhoneForListing: turn.senderPhoneNumber ?? null,
+      // The last 12 messages before this one, so the conversation brain can follow the chat.
+      history: conversation.messages
+        .filter((message) => message.text?.trim() && (!turn.providerMessageId || message.providerMessageId !== turn.providerMessageId))
+        .slice(-13)
+        .filter((message, index, all) => !(index === all.length - 1 && message.direction === "inbound" && message.text === turn.text))
+        .slice(-12)
+        .map((message) => ({ role: message.direction === "inbound" ? "user" as const : "assistant" as const, content: message.text })),
     };
 
     // 1. The guided Connect journeys run first: welcome, menu, review cards and every flow in progress.
@@ -464,7 +472,7 @@ export class ConversationCoordinator {
         // Before admitting we didn't understand, ask Benita: "who sells cement in Gweru" often matches even when the parser can't place it.
         const found = said ? null : await this.benitaFreeText(turn.text ?? "");
         // A real sentence nothing else understood is still a question for a person: Wisdom's brain answers it.
-        const thought = !said && !found && (turn.text ?? "").trim().split(/\s+/).length >= 4 ? await this.connect.journeys.brainAnswer(turn.text ?? "", connectContext).catch(() => null) : null;
+        const thought = !said && !found && (turn.text ?? "").trim().split(/\s+/).length >= 2 ? await this.connect.journeys.brainAnswer(turn.text ?? "", connectContext).catch(() => null) : null;
         if (thought) {
           action = "answer";
           reply = thought.reply;

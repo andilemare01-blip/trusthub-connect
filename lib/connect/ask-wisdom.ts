@@ -75,3 +75,75 @@ export function createDeepQuestionAnswerer(gateway: Pick<AiGateway, "complete">,
     return result.ok && result.text.trim() ? result.text.trim() : null;
   };
 }
+
+// ------------------------------------------------------------------ conversation brain
+
+export interface ChatTurn { role: "user" | "assistant"; content: string }
+
+export interface ConversationInput {
+  message: string;
+  history: ChatTurn[];
+  city: string | null;
+  assistantName: string;
+  firstName: string | null;
+  key: string;
+}
+
+/** A reply, and whether it was a real answer (uses a credit) or conversation (free). */
+export interface ConversationOutput { text: string; substantive: boolean }
+
+export type ConversationalAnswerer = (input: ConversationInput) => Promise<ConversationOutput | null>;
+
+/** Questions about real local things (prices, places, businesses, jobs, news): the answer needs TrustHub's data. */
+export function needsLocalData(text: string): boolean {
+  return /\b(price|prices|cost|costs|how much|rent|rents|rental|fuel|petrol|diesel|zig|rate|exchange|usd|rand|business|shop|shops|start|sell|selling|buy|buying|demand|market|job|jobs|work|hiring|salary|salaries|where|near|nearby|area|suburb|town|harare|bulawayo|gweru|mutare|masvingo|chinhoyi|kwekwe|kadoma|marondera|chitungwiza|victoria falls|hwange|bindura|news|scam|plumber|mechanic|electrician|school|hospital|clinic|pharmacy|hotel|lodge|restaurant|house|houses|room|rooms|car|cars|land|stand)\b/i.test(text);
+}
+
+function conversationPrompt(assistantName: string, firstName: string | null): string {
+  return [
+    `You are ${assistantName}, the assistant inside TrustHub Connect, a WhatsApp service in Zimbabwe. Every name the assistant goes by is the same assistant with the same memory of this chat; you are ${styleFor(assistantName).person}, and your style is ${styleFor(assistantName).tone}.`,
+    firstName ? `You are talking with ${firstName}.` : "You do not know the person's name yet; do not invent one.",
+    "Be a genuinely smart, warm conversation partner, the way a top AI assistant is: read the whole conversation, understand what the person means even when it is short, misspelt or slangy, and reply to THAT. Small talk gets small talk back (a friendly line and, at most, one light question), never a report.",
+    "Answer general questions from your own knowledge: how things work, explanations, writing help, advice on careers, studies, relationships with customers, health of a small business, planning, maths, anything a capable assistant can help with. When a question is big or vague (for example 'help me figure out what business to start'), have a conversation: ask one or two sharp questions about their money, skills, town and time, then help them think it through step by step over several messages.",
+    "Facts about real places, businesses, prices, rents, fuel, jobs or news in Zimbabwe come only from the TrustHub data given in the message, quoted with its date or trust label. If the data is not there, say you don't have current figures for that rather than guessing. Never invent a business, phone number, price or link.",
+    "TrustHub Connect can also: find businesses (\"plumber in Avondale\"), send a job to helpers (\"I need a mechanic in Budiriro\"), check a phone number for scams, read and write reviews, list things for sale, jobs and houses. Mention one of these only when it would really help.",
+    "Write for WhatsApp: short paragraphs, plain words, no headings or tables, usually under 90 words and never over 160. Use *bold* sparingly. Correct English unless the person writes in Shona or Ndebele, then reply in their language as well as you can.",
+    "Be honest: say you are TrustHub's AI assistant if asked; for legal, medical or money decisions give general information and suggest a professional for anything serious; never claim to have done something you have not.",
+    "Begin your reply with exactly one tag, which the person never sees: CHAT: for greetings, small talk, thanks and short replies; ANSWER: when you explain, advise, teach, write, plan or work through a problem.",
+  ].join(" ");
+}
+
+/** Splits the CHAT:/ANSWER: tag from the reply; without a tag, a long reply counts as an answer. */
+export function parseTagged(raw: string): ConversationOutput {
+  const text = raw.trim();
+  const tag = /^\s*(CHAT|ANSWER)\s*:\s*/i.exec(text);
+  const body = (tag ? text.slice(tag[0].length) : text).replace(/^\s*(?:CHAT|ANSWER)\s*:\s*/gim, "").trim();
+  const substantive = tag ? tag[1].toUpperCase() === "ANSWER" : body.split(/\s+/).length > 45;
+  return { text: body, substantive };
+}
+
+/**
+ * The conversation brain: the recent chat, the person's name and town, and, only when the message is about
+ * local prices, places, businesses or jobs, the TrustHub data that bears on it.
+ */
+export function createConversationalAnswerer(gateway: Pick<AiGateway, "complete">, store: ConnectStore): ConversationalAnswerer {
+  return async ({ message, history, city, assistantName, firstName, key }) => {
+    const recentUser = history.filter((turn) => turn.role === "user").slice(-2).map((turn) => turn.content).join(" ");
+    const local = needsLocalData(message) || (message.split(/\s+/).length <= 6 && needsLocalData(recentUser));
+    const data = local ? await gatherAskData(store, needsLocalData(message) ? message : `${recentUser} ${message}`, city).catch(() => null) : null;
+    const user = data
+      ? `${message.slice(0, 800)}\n\n[TrustHub data for ${city ?? "Zimbabwe"}, for facts only; do not read it out unless it answers the message]\n${JSON.stringify(data).slice(0, 6000)}`
+      : message.slice(0, 800);
+    const result = await gateway.complete({
+      key: `${key}:conversation`,
+      purpose: "conversation",
+      system: conversationPrompt(assistantName, firstName),
+      history: history.slice(-12).map((turn) => ({ role: turn.role, content: turn.content.slice(0, 600) })),
+      user,
+      temperature: 0.6,
+    });
+    if (!result.ok || !result.text.trim()) return null;
+    const parsed = parseTagged(result.text);
+    return parsed.text ? parsed : null;
+  };
+}

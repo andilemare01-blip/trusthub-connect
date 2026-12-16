@@ -4,10 +4,28 @@
  * The library's example names ("Rudo", "Farai") become the person's own first name, or are left out.
  */
 import { applyAssistantName, loadWisdomLibrary, type WisdomLibrary } from "../conversation-coordinator/wisdom-library.ts";
+import { normalizeChat, Phrasebook } from "./phrasebook.ts";
 
 export type VoiceMoment =
   | "new_hi" | "returning" | "thanks" | "goodbye" | "smalltalk_weather" | "light_joke" | "misunderstanding"
-  | "frustration" | "who_are_you" | "capability" | "solved" | "no_results";
+  | "frustration" | "who_are_you" | "capability" | "solved" | "no_results"
+  | "what_is" | "profile_memory" | "account_no" | "feedback_bot";
+
+/** Moments recognised from the library's examples as well as the rules below; each has safe lines to send. */
+const LEARNED_MOMENTS = ["thanks", "goodbye", "smalltalk_weather", "light_joke", "who_are_you", "capability", "misunderstanding", "frustration", "solved", "what_is", "profile_memory", "account_no", "feedback_bot"] as const;
+/** Moments that mean a search or a task; they are indexed so a message closer to them is not mistaken for small talk. */
+const TASK_MOMENTS = ["find_service", "find_business", "nearest", "hours", "phone", "address", "service_area", "availability", "price", "quote", "reviews", "trust_signal", "add_business", "correct_business", "know_provider", "business_claim", "urgent_service", "compare_options", "booking", "restaurant_info", "accommodation", "education", "transport", "phone_computer", "home_services", "review_experience", "community_permission", "privacy", "source_question", "language", "voice", "photos", "notifications"] as const;
+
+let phrasebook: Phrasebook | null | undefined;
+function learned(library: WisdomLibrary | null = loadWisdomLibrary()): Phrasebook | null {
+  if (phrasebook === undefined) phrasebook = library ? Phrasebook.fromLibrary(library, [...LEARNED_MOMENTS, ...TASK_MOMENTS]) : null;
+  return phrasebook;
+}
+
+/** The library moment a message is closest to, including task moments ("find_service"), or null. */
+export function libraryMoment(message: string): string | null {
+  return learned()?.match(message)?.category ?? null;
+}
 
 /** Example names the library uses in its sample replies. */
 const SAMPLE_NAMES = ["Tapiwa", "Farai", "Tendai", "Rudo", "Chipo", "Brian", "Nyasha", "Tawanda", "Tinashe", "Tatenda", "Kuda", "Rumbi", "Vimbai", "Tafadzwa", "Chiedza", "Blessing"];
@@ -44,7 +62,14 @@ export function voiceLine(moment: VoiceMoment, assistantName: string, firstName:
 
 /** Recognises the everyday moments the library has lines for. Order matters: the first match wins. */
 export function momentOf(message: string): VoiceMoment | null {
-  const text = message.trim().toLocaleLowerCase();
+  const ruled = ruledMoment(message.trim().toLocaleLowerCase()) ?? ruledMoment(normalizeChat(message));
+  if (ruled || message.length > 80) return ruled;
+  // Not one of the written rules: the closest of the library's 1,000 examples decides, when it is close enough.
+  const near = libraryMoment(message);
+  return near && (LEARNED_MOMENTS as readonly string[]).includes(near) ? near as VoiceMoment : null;
+}
+
+function ruledMoment(text: string): VoiceMoment | null {
   if (text.length > 80) return null;
   if (/^(?:thanks|thank you|thank u|thx|ty|tnx|appreciated?|much appreciated|you(?:'re| are) (?:the best|amazing|a star)|you helped|that (?:was|is) (?:useful|helpful|great)|ndatenda|maita basa|siyabonga)\b/.test(text)) return "thanks";
   if (/^(?:bye|goodbye|see you|see ya|later|ciao|cheers|talk later|that'?s all|i'?m done|good ?night)\b[\s!.]*$/.test(text)) return "goodbye";

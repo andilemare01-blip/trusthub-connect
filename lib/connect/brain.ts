@@ -8,18 +8,7 @@
 import type { AreaPulse, NewsItem, TownSignals } from "./store.ts";
 import { intelligenceFallback, newsLine } from "./intelligence.ts";
 
-/** Advice, insight and "how much / why / should I" questions, as opposed to "find me X" searches. */
-export function isOpenQuestion(text: string): boolean {
-  const message = text.trim();
-  if (message.length < 12 || message.length > 500) return false;
-  if (/^(?:find|search|looking for|i need|i'?m looking|where can i (?:buy|find|get)|where is|show me|list)\b/i.test(message)) return false;
-  return /\b(freelanc\w*|fiverr|upwork|remote work|work from home|online (?:jobs?|work|income)|earn(?:ing)? (?:money )?online|(?:get|find|finding|getting) clients|how does|advice|advise|recommend|suggest|should i|shall i|is it (?:a )?(?:worth|wise|good|safe|smart|bad)|worth it|how (?:do|can|should|would) i|how to|what (?:business|businesses|kind of business|is the best way|can i sell|sells)|in demand|demand for|opportunit\w*|start(?:ing)? (?:a |my )?business|business idea|ideas? for|tips?|profitable|make money|side hustle|how much (?:does|do|is|are|would|should)|cost of living|compare|difference between|explain|why (?:is|are|do|does)|what do you think|your opinion|trends?|market for)\b/i.test(message);
-}
-
-/** Questions that are about advice or the market even when they name a kind of business. */
-export function isAdviceQuestion(text: string): boolean {
-  return /\b(freelanc\w*|fiverr|upwork|remote work|work from home|online (?:jobs?|work|income)|earn(?:ing)? (?:money )?online|(?:get|find|finding|getting) clients|advice|advise|good idea|should i|shall i|in demand|demand for|opportunit\w*|start(?:ing)? (?:a |my )?business|business idea|profitable|make money|side hustle|how much (?:does|do|is|are|would|should)|cost of living|worth it|market for|trends?)\b/i.test(text);
-}
+export { isAdviceQuestion, isOpenQuestion } from "./question-kind.ts";
 
 /** Keeps an answer short enough for one WhatsApp message with buttons, ending on a full sentence where it can. */
 export function fitOneMessage(text: string, max = 900): string {

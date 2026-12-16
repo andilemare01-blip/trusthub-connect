@@ -3,6 +3,7 @@
  * calls an AI model: a price, a town or a phone number is either read from
  * the text or left empty, never guessed.
  */
+import { isCountryName } from "./question-kind.ts";
 import { tryNormalizePhoneNumber } from "../identity/phone-number.ts";
 
 /** "REVIEW TH-1042", "th1042" or a bare "TH-1042" -> "TH-1042". */
@@ -124,6 +125,7 @@ const NOT_A_PLACE = new Set(["i", "me", "my", "mine", "said", "say", "you", "you
 
 /** A town or suburb name the bot doesn't know can still be real ("Murehwa"), but "I said in chinhoyi" or "my area" never is. */
 export function plausiblePlaceName(raw: string | null | undefined): boolean {
+  if (isCountryName(raw)) return false;
   const words = (raw ?? "").toLocaleLowerCase().split(/[^\p{L}'-]+/u).filter(Boolean);
   return words.length >= 1 && words.length <= 3 && words.every((word) => word.length >= 2 && !NOT_A_PLACE.has(word));
 }
@@ -133,6 +135,7 @@ export function plausiblePlaceName(raw: string | null | undefined): boolean {
  * mentioned anywhere in the message, else the name itself only when it could plausibly be a place.
  */
 export function cleanTown(named: string | null | undefined, message: string): string | null {
+  if (isCountryName(named)) return parsePlace(message).city ?? null;
   return correctTown(named) ?? parsePlace(message).city ?? (named && plausiblePlaceName(named) ? titleCase(named.trim()) : null);
 }
 
@@ -144,7 +147,7 @@ export function parsePlace(text: string): ParsedPlace {
   if (town) return { city: town, area: null };
   const named = /\b(?:in|at|around|near|from)\s+([\p{L}][\p{L}\s'-]{1,30}?)(?:\s*,\s*([\p{L}][\p{L}\s'-]{1,30}?))?\s*(?:$|[.,;!?]|\s(?:for|under|below|with|and|at|budget)\b)/iu.exec(text);
   if (!named) return { city: null, area: null };
-  const townOf = (raw: string) => correctTown(raw) ?? (plausiblePlaceName(raw) ? titleCase(raw.trim()) : null);
+  const townOf = (raw: string) => (isCountryName(raw) ? null : correctTown(raw) ?? (plausiblePlaceName(raw) ? titleCase(raw.trim()) : null));
   return named[2] ? { city: townOf(named[2]), area: titleCase(named[1].trim()) } : { city: townOf(named[1]), area: null };
 }
 

@@ -1,6 +1,7 @@
 import type { NormalizedRequest } from "../answer-resolution/types";
 import { SERVICE_TAXONOMY, isFocusedServiceRequest } from "../discovery/service-taxonomy.ts";
 import { recognizeNonSearchIntent } from "../conversation-coordinator/intents.ts";
+import { isAdviceQuestion, isCountryName, isTaskPhrase, readable } from "../connect/question-kind.ts";
 
 /** "How about …", "What about …" and "Any … in …" are ordinary search wording, not questions. */
 const SEARCH_PHRASE = /\b(?:find|need|want|looking for|search for|recommend|where can i find|who sells|looking to buy)\b\s+(.*)$/i;
@@ -20,7 +21,8 @@ function cleanPhrase(value: string): string {
 const MAX_PARSE_CHARS = 500;
 
 function locationFrom(locationPhrase: string | null): { city: string | null; country: string | null } {
-  let city = locationPhrase && /^(?:me|my area|here)$/i.test(locationPhrase) ? null : locationPhrase;
+  // "near me", "here" and the country itself ("in Zimbabwe") name no town.
+  let city = locationPhrase && (/^(?:me|my area|here)$/i.test(locationPhrase) || isCountryName(locationPhrase)) ? null : locationPhrase;
   let country: string | null = "Zimbabwe";
   if (locationPhrase?.includes(",")) {
     const parts = locationPhrase.split(",").map((part) => part.trim()).filter(Boolean);
@@ -66,8 +68,11 @@ function splitServiceAndLocation(phrase: string, existingLocation: string | null
 }
 
 /** Adds the taxonomy's reading of a category phrase; a phrase with several plausible meanings becomes a question. */
-function annotate(text: string, category: string, locationPhrase: string | null, recommendation: boolean): NormalizedRequest {
+function annotate(text: string, category: string, locationPhrase: string | null, recommendation: boolean): NormalizedRequest | undefined {
   const intent = SERVICE_TAXONOMY.resolve(category);
+  // "to start a gas business" is a task, not a kind of business; "to get a drivers licence" is still a
+  // driving school, because the service list knows it.
+  if (intent?.kind !== "concept" && isTaskPhrase(category)) return undefined;
   if (intent?.kind === "concept") return build(text, category, locationPhrase, recommendation, intent.concept.id);
   if (intent?.kind === "ambiguous") return build(text, null, locationPhrase, recommendation, null, { question: intent.question, options: intent.options.map((option) => option.label) });
   return build(text, category, locationPhrase, recommendation, null);
@@ -75,10 +80,12 @@ function annotate(text: string, category: string, locationPhrase: string | null,
 
 /** Deterministic no-provider fallback. The city comes from user text, never a hard-coded city list. */
 export function parseLocalSearchRequest(text: string): NormalizedRequest | undefined {
-  const trimmed = text.trim();
+  const trimmed = readable(text.trim());
   if (!trimmed || trimmed.length > MAX_PARSE_CHARS) return undefined;
 
   if (recognizeNonSearchIntent(trimmed)) return undefined;
+  // "What do I need to start a gas business?" wants advice, not a list of businesses.
+  if (isAdviceQuestion(trimmed)) return undefined;
 
   // "How about a car rental company?" and "What about car hire?" are ordinary search wording.
   const howAbout = HOW_ABOUT.exec(trimmed);

@@ -57,7 +57,7 @@ export async function gatherAskData(store: ConnectStore, question: string, city:
       news: news.map((item) => ({ headline: item.title, summary: item.summary, source: item.source, date: item.publishedAt?.slice(0, 10) ?? null, link: item.url })),
       townSignals: signals,
       // Counted from TrustHub's own records over 30 days: services asked for (and not found), help requested, and roles employers advertised.
-      demand: demand ? { servicesAskedFor: demand.services.slice(0, 8).map(({ service, asks, notFound, helpRequests, helpers }) => ({ service, asks, notFound, helpRequests, helpersAvailable: helpers })), gaps: demand.gaps.slice(0, 5).map((item) => item.service), skillsEmployersWant: demand.skillsWanted, jobAdvertsCounted: demand.totals.jobAdverts } : null,
+      demand: demand ? { servicesAskedFor: demand.services.slice(0, 8).map(({ service, asks, notFound, helpRequests, helpers }) => ({ service, asks, notFound, helpRequests, helpersAvailable: helpers })), gaps: demand.gaps.slice(0, 5).map((item) => item.service), skillsEmployersWant: demand.skillsWanted, jobAdvertsCounted: demand.totals.jobAdverts, mostAskedQuestions: demand.topQuestions.slice(0, 5) } : null,
       publicFacts: facts.map((fact) => ({ fact: fact.label, value: fact.value ?? fact.valueText, unit: fact.unit, currency: fact.currency, asOf: fact.effectiveFrom, source: fact.sourceKey })),
     };
     return data;
@@ -103,6 +103,7 @@ function conversationPrompt(assistantName: string, firstName: string | null): st
   return [
     `You are ${assistantName}, the assistant inside TrustHub Connect, a WhatsApp service in Zimbabwe. Every name the assistant goes by is the same assistant with the same memory of this chat; you are ${styleFor(assistantName).person}, and your style is ${styleFor(assistantName).tone}.`,
     firstName ? `You are talking with ${firstName}.` : "You do not know the person's name yet; do not invent one.",
+    "Reply only to the person's latest message. The earlier messages are context you have already answered: never answer them again or repeat a greeting you already gave.",
     "Be a genuinely smart, warm conversation partner, the way a top AI assistant is: read the whole conversation, understand what the person means even when it is short, misspelt or slangy, and reply to THAT. Small talk gets small talk back (a friendly line and, at most, one light question), never a report.",
     "Answer general questions from your own knowledge: how things work, explanations, writing help, advice on careers, studies, relationships with customers, health of a small business, planning, maths, anything a capable assistant can help with. When a question is big or vague (for example 'help me figure out what business to start'), have a conversation: ask one or two sharp questions about their money, skills, town and time, then help them think it through step by step over several messages.",
     "Facts about real places, businesses, prices, rents, fuel, jobs or news in Zimbabwe come only from the TrustHub data given in the message, quoted with its date or trust label. If the data is not there, say you don't have current figures for that rather than guessing. Never invent a business, phone number, price or link.",

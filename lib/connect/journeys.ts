@@ -981,6 +981,11 @@ export class ConnectJourneys {
     const reference = `${context.providerMessageId ?? `local:talk:${this.now().getTime()}`}`;
     const out = await this.conversational({ message, history: context.history ?? [], city, assistantName: context.assistantName, firstName: firstNameOf(context.profileName), key: reference });
     if (!out) return null;
+    // Question memory: every real question is kept with its town, so Benita learns what people ask.
+    if (out.substantive) {
+      const asked = parseLocalSearchRequest(message);
+      await this.store.logSearch({ identityId: context.identityId, journey: "ask", category: asked?.category ?? null, city: asked?.location?.city ?? city, area: asked?.location?.area ?? null, queryText: clip(message, 200), resultCount: 1, sourceMessageId: `${reference}:ask` }).catch(() => undefined);
+    }
     const keepTalking: [string, string][] = [["menu.find", "Find a business"], ["btn.menu", "Main menu"]];
     if (!out.substantive || !context.identityId) {
       return { reply: out.text, interactive: buttons(out.text, keepTalking), state: { flow: "brain", step: "followup", data: { question: clip(message, 300), answer: clip(out.text, 900), city: city ?? "" } }, action: "answer" };

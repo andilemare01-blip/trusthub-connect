@@ -489,6 +489,10 @@ export class ConversationCoordinator {
           interactive = withButtons(reply, [["btn.helped", "It helped"], ["btn.no_luck", "No luck"], ["btn.menu", "Main menu"]]);
           nextState = "answer_uncertain";
         } else {
+          // Question memory: what the bot could not place is kept too, so the rules and Benita can learn from it.
+          if ((turn.text ?? "").trim().length >= 4) {
+            await this.connect.store.logSearch({ identityId: connectContext.identityId, journey: "unclear", category: null, city: parsePlace(turn.text ?? "").city, area: null, queryText: clip(turn.text ?? "", 200), resultCount: 0, sourceMessageId: `${turn.providerMessageId ?? at}:unclear` }).catch(() => undefined);
+          }
           const fallback = unclearReply(conversation.assistantName ?? "Wisdom", turn.text ?? "");
           reply = fallback.reply;
           interactive = fallback.interactive;

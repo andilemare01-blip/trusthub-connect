@@ -431,6 +431,7 @@ function Founder({ api }: { api: Api }) {
       <header className={styles.head}><div><h1>Founder</h1><p className={styles.muted}>Everything that matters today. Add this page to your home screen: in your browser menu, tap &quot;Add to Home screen&quot;.</p></div></header>
       {error ? <p className={styles.error} role="alert">{error}</p> : null}
       <WhatsAppKey api={api} />
+      <BenitaHealth api={api} />
       <section className={styles.kpis}>
         <Kpi label="People" value={n("people")} note={`${n("peopleToday")} new today · ${n("peopleWeek")} this week`} />
         <Kpi label="Active" value={n("activeToday")} note={`today · ${n("activeWeek")} this week`} />
@@ -466,6 +467,8 @@ interface DemandReportView {
   services: DemandRow[];
   gaps: DemandRow[];
   skillsWanted: { label: string; count: number }[];
+  topQuestions?: { label: string; count: number }[];
+  unanswered?: { text: string; city: string | null; kind: string }[];
 }
 
 /** What people ask TrustHub for, what they could not find, and which skills employers want: where the opportunities are. */
@@ -520,9 +523,46 @@ function Demand({ api }: { api: Api }) {
               {report.skillsWanted.length ? <ul>{report.skillsWanted.map((item) => <li key={item.label}>{item.label}: {item.count}</li>)}</ul> : <p className={styles.empty}>No job adverts in this period.</p>}
             </section>
           </div>
+          <div className={styles.row}>
+            <section className={styles.panel} style={{ flex: "1 1 320px" }}>
+              <h2>Most-asked questions</h2>
+              {report.topQuestions?.length ? <ul>{report.topQuestions.map((item) => <li key={item.label}>{item.label} <span className={styles.muted}>({item.count})</span></li>)}</ul> : <p className={styles.empty}>No question has been asked more than once yet.</p>}
+            </section>
+            <section className={styles.panel} style={{ flex: "2 1 420px" }}>
+              <h2>Unanswered: what Benita learns next</h2>
+              {report.unanswered?.length ? <ul>{report.unanswered.map((item) => <li key={item.text}>{item.text}{item.city ? ` · ${item.city}` : ""} <span className={styles.muted}>({item.kind})</span></li>)}</ul> : <p className={styles.empty}>Nothing unanswered in this period.</p>}
+            </section>
+          </div>
         </>
       ) : !error ? <p className={styles.muted}>Loading…</p> : null}
     </>
+  );
+}
+
+interface BenitaCheck { check: string; status: "ok" | "warn" | "stale"; detail: string; last: string | null }
+
+/** Benita's daily accuracy check: is each kind of information still fresh? Red means people may be seeing something out of date. */
+function BenitaHealth({ api }: { api: Api }) {
+  const [checks, setChecks] = useState<BenitaCheck[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { void api<{ report: { checks: BenitaCheck[] } }>("/api/admin/benita-health").then((body) => setChecks(body.report.checks)).catch((failure) => setError(failure instanceof Error ? failure.message : "Check unavailable.")); }, [api]);
+  const colour = { ok: "#067647", warn: "#b54708", stale: "#b42318" } as const;
+  const word = { ok: "Fresh", warn: "Check soon", stale: "Out of date" } as const;
+  const bad = checks?.filter((item) => item.status !== "ok").length ?? 0;
+  return (
+    <section className={styles.panel} style={{ marginBottom: 16 }}>
+      <h2>{checks === null && !error ? "Checking Benita's information…" : bad ? `Benita: ${bad} thing${bad === 1 ? "" : "s"} to look at` : "Benita: all information is fresh"}</h2>
+      {error ? <p className={styles.error}>{error}</p> : null}
+      {checks ? (
+        <div className={styles.tableWrap}><table className={styles.table}>
+          <thead><tr><th>Information</th><th>Status</th><th>Detail</th><th>Last updated</th></tr></thead>
+          <tbody>{checks.map((item) => (
+            <tr key={item.check}><td>{item.check}</td><td style={{ color: colour[item.status], fontWeight: 600 }}>{word[item.status]}</td><td>{item.detail}</td><td>{item.last ? new Date(item.last).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—"}</td></tr>
+          ))}</tbody>
+        </table></div>
+      ) : null}
+      <p className={styles.muted}>Benita runs this check every morning at 06:05 and keeps a copy for each day.</p>
+    </section>
   );
 }
 

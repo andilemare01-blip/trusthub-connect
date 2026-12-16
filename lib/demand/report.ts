@@ -22,6 +22,10 @@ export interface DemandReport {
   services: DemandRow[];
   gaps: DemandRow[];
   skillsWanted: Tally[];
+  /** The questions asked most often, worded as people asked them. */
+  topQuestions: Tally[];
+  /** The latest questions nothing answered, newest first: what Benita should learn next. */
+  unanswered: { text: string; city: string | null; kind: string }[];
 }
 
 /** Roles, most specific first, so "Sales and Administration Officer" counts as sales, not admin. */
@@ -72,6 +76,8 @@ export interface DemandInput {
   needs: { service: string | null; city: string | null }[];
   helpers: { service: string | null; city: string | null }[];
   jobTitles: string[];
+  /** Every logged question, newest first: searches, questions to Wisdom, and messages nothing understood. */
+  questions?: { text: string | null; city: string | null; journey: string; resultCount: number }[];
 }
 
 /** Searches and help requests counted per service; gaps are services asked for that came back empty or have no helpers. */
@@ -113,5 +119,21 @@ export function buildDemandReport(input: DemandInput): DemandReport {
     services: services.slice(0, 25),
     gaps: services.filter((entry) => entry.notFound > 0 || (entry.helpRequests > 0 && entry.helpers === 0)).slice(0, 10),
     skillsWanted: tally(input.jobTitles.map(jobRole), 8),
+    topQuestions: tally((input.questions ?? []).map((item) => item.text?.replace(/\s+/g, " ").replace(/[?.!]+$/, "").trim() || null), 10).filter((item) => item.count > 1),
+    unanswered: unansweredQuestions(input.questions ?? []),
   };
+}
+
+/** The newest questions that found nothing, one per wording. */
+function unansweredQuestions(questions: NonNullable<DemandInput["questions"]>): DemandReport["unanswered"] {
+  const seen = new Set<string>();
+  const out: DemandReport["unanswered"] = [];
+  for (const item of questions) {
+    const text = item.text?.replace(/\s+/g, " ").replace(/[?.!]+$/, "").trim();
+    if (!text || item.resultCount > 0 || seen.has(text.toLocaleLowerCase())) continue;
+    seen.add(text.toLocaleLowerCase());
+    out.push({ text, city: item.city, kind: item.journey === "unclear" ? "not understood" : item.journey === "find" ? "search found nothing" : item.journey });
+    if (out.length === 15) break;
+  }
+  return out;
 }

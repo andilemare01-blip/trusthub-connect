@@ -314,11 +314,12 @@ export class SupabaseConnectStore implements ConnectStore {
   async demand(city: string | null, days: number): Promise<DemandReport> {
     const from = since(days);
     const inCity = <T extends { ilike(column: string, pattern: string): T }>(query: T) => (city ? query.ilike("city", like(city)) : query);
-    const [searches, needs, helpers, jobs] = await Promise.all([
+    const [searches, needs, helpers, jobs, questions] = await Promise.all([
       inCity(this.db.from("connect_search_log").select("category,city,result_count").gte("created_at", from).not("category", "is", null)).limit(5000),
       inCity(this.db.from("connect_needs").select("service_label,city").gte("created_at", from)).limit(5000),
       inCity(this.db.from("connect_helpers").select("service_label,city").eq("status", "active")).limit(5000),
       inCity(this.db.from("trusthub_connect_listings").select("title").eq("intent", "recruiting").in("status", ["approved", "pending"]).gte("created_at", from)).limit(5000),
+      inCity(this.db.from("connect_search_log").select("query_text,city,journey,result_count").gte("created_at", from).not("query_text", "is", null)).order("created_at", { ascending: false }).limit(3000),
     ]);
     return buildDemandReport({
       days, city,
@@ -326,6 +327,7 @@ export class SupabaseConnectStore implements ConnectStore {
       needs: rows(needs, "Read demand needs").map((row) => ({ service: text(row.service_label), city: text(row.city) })),
       helpers: rows(helpers, "Read demand helpers").map((row) => ({ service: text(row.service_label), city: text(row.city) })),
       jobTitles: rows(jobs, "Read demand job adverts").map((row) => String(row.title ?? "")).filter(Boolean),
+      questions: rows(questions, "Read demand questions").map((row) => ({ text: text(row.query_text), city: text(row.city), journey: String(row.journey ?? ""), resultCount: Number(row.result_count ?? 0) })),
     });
   }
 

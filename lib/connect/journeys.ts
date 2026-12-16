@@ -16,6 +16,7 @@ import type { WhatsAppInteractiveMessage } from "../whatsapp/provider.ts";
 import { clip, clipText, isMenuCommand, menuInteractive, menuText, resolveMenuSelection, type MenuId } from "./menu.ts";
 import { categorise, correctTown, keywords, listingTitle, maskPhone, parseCardCode, parseCheckedPhone, parsePlace, parsePrice, reminderTime, reviewDelay } from "./parse.ts";
 import { goodbyeLine, handoverLine, humourLine, smalltalkLine, styleFor, thanksLine } from "./persona.ts";
+import { askOpener } from "./phrasebook.ts";
 import { firstNameOf, momentOf, voiceLine } from "./voice.ts";
 import { parseLocalSearchRequest } from "../whatsapp/intent-parser.ts";
 import { benitaLine } from "../benita/index.ts";
@@ -254,6 +255,9 @@ export class ConnectJourneys {
       const awaitingAnswer = !!state && !RESULT_SCREENS.has(`${state.flow}.${state.step}`);
       if (selection && (!awaitingAnswer || message.startsWith("menu."))) return await this.begin(selection.id, context);
       if (state) return await this.continue(state, message, context);
+      // "Can I ask?" / "I have a question" opens Ask Wisdom; "can I ask how much rent is in Avondale?" asks it straight away.
+      const opener = askOpener(message);
+      if (opener !== null) return opener ? await this.ask({ flow: "ask", step: "question", data: {} }, opener, context) : await this.startAsk(context, true);
       if (/\b(?:scam|fraud|con ?artist|check (?:this |a )?number|is this number)\b/i.test(message) || (/\bcheck\b/i.test(message) && parseCheckedPhone(message))) {
         const phone = parseCheckedPhone(message);
         return phone ? await this.scamResult(phone) : this.begin("menu.scam", context);
@@ -372,13 +376,8 @@ export class ConnectJourneys {
         const body = "Send me the number you want to check.\nFor example: *0771 234 567*";
         return { reply: body, state: { flow: "scam", step: "number", data: {} }, action: "start_journey" };
       }
-      case "menu.ask": {
-        const balance = context.identityId ? await this.store.creditBalance(context.identityId) : 0;
-        const body = this.answerer
-          ? `Ask me anything about businesses, prices or your area.\n\nSimple searches like *plumber in Avondale* are always free. Deep questions use 1 credit, and you're only charged when I answer. You have ${balance}.`
-          : "Ask me anything about businesses, prices or your area.\n\nSimple searches like *plumber in Avondale* are always free.";
-        return { reply: body, state: { flow: "ask", step: "question", data: {} }, action: "start_journey" };
-      }
+      case "menu.ask":
+        return await this.startAsk(context, false);
       case "menu.profile":
         return await this.profile(context);
     }
@@ -1054,6 +1053,16 @@ export class ConnectJourneys {
   }
 
   // ------------------------------------------------------------ Ask Wisdom
+
+  /** Opens Ask Wisdom: from the menu, or when someone says "can I ask?" in their own words. */
+  private async startAsk(context: ConnectContext, conversational: boolean): Promise<ConnectReply> {
+    const balance = context.identityId ? await this.store.creditBalance(context.identityId).catch(() => 0) : 0;
+    const opening = conversational ? "Sure, ask away! What would you like to know?" : "Ask me anything about businesses, prices or your area.";
+    const body = this.answerer
+      ? `${opening}\n\nSimple searches like *plumber in Avondale* are always free. Deeper questions use 1 credit, and you're only charged when I answer. You have ${balance}.`
+      : `${opening}\n\nSimple searches like *plumber in Avondale* are always free.`;
+    return { reply: body, state: { flow: "ask", step: "question", data: {} }, action: "start_journey" };
+  }
 
   private async ask(state: ConnectJourneyState, text: string, context: ConnectContext): Promise<ConnectReply | null> {
     if (state.step === "question") {

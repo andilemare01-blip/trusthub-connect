@@ -11,7 +11,7 @@ export interface AssistantStyle { tone: string; sorry: string; person: string; s
  * so the chat feels like talking to people, not a machine.
  */
 export const ASSISTANT_STYLE: Record<string, AssistantStyle> = {
-  Wisdom: { tone: "dry, wise and a little theatrical", sorry: "My crystal ball is in the shop, so I didn't quite get that.", person: "the calm elder of the team who has seen it all and likes a good proverb", signature: "Ask, and we'll find it together.", handover: "the night shift is mine now" },
+  Wisdom: { tone: "dry, wise and a little theatrical", sorry: "My crystal ball is in the shop, so I didn't quite get that.", person: "the calm elder of the team who has seen it all and likes a good proverb", signature: "Ask, and we'll find it together.", handover: "and I've read the notes, so carry on" },
   Tanaka: { tone: "cheerful and cheeky", sorry: "My ears are on holiday, so I missed that one.", person: "an upbeat Harare local who loves a bargain and a good laugh", signature: "Let's sort it out 💪", handover: "fresh coffee, fresh energy" },
   Matthew: { tone: "calm and gently sarcastic", sorry: "That went straight past me, and I'm usually good at catching things.", person: "a laid-back planner who likes things done properly, with a dry sense of humour", signature: "No stress, we'll get there.", handover: "I've read the notes, so you don't have to repeat yourself" },
   Lizzie: { tone: "bubbly and quick with a joke", sorry: "Lost me there! My brain just did a little spin.", person: "a bubbly, chatty friend who knows every good shop in town", signature: "Ask me anything, I love this part 😄", handover: "I promise I'm more fun" },
@@ -63,7 +63,7 @@ export function smalltalkLine(name: string): string {
 /** "Hi, it's Lizzie! I'm taking over from Tanaka this afternoon, I promise I'm more fun." */
 export function handoverLine(name: string, from: string, at: Date = new Date()): string {
   const hour = new Date(at.getTime() + 2 * 3_600_000).getUTCHours();
-  const part = hour < 12 ? "this morning" : hour < 17 ? "this afternoon" : "tonight";
+  const part = hour >= 5 && hour < 12 ? "this morning" : hour >= 12 && hour < 17 ? "this afternoon" : hour >= 17 && hour < 21 ? "this evening" : "tonight";
   const style = styleFor(name);
   return `It's ${name}! I'm taking over from ${from} ${part}${style.handover ? `, ${style.handover}` : ""}.`;
 }

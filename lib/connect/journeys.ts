@@ -284,7 +284,7 @@ export class ConnectJourneys {
       if (social) {
         // With the conversation brain, small talk is a real conversation; the library line stays as the fallback.
         if (this.conversational && social.action !== "show_menu") {
-          const talked = await this.converse(message, context).catch(() => null);
+          const talked = await this.converse(message, context, true).catch(() => null);
           if (talked) return talked;
         }
         return social;
@@ -326,8 +326,8 @@ export class ConnectJourneys {
     const name = context.assistantName;
     // Lines from the Wisdom library, a different one each time; the plain line is the fallback.
     const hello = returning
-      ? (greeted ? voiceLine("returning", name, firstName) : null)
-      : voiceLine("new_hi", name, firstName, undefined, undefined, (line) => line.includes(name));
+      ? (greeted ? voiceLine("returning", name, firstName, undefined, undefined, undefined, this.now()) : null)
+      : voiceLine("new_hi", name, firstName, undefined, undefined, (line) => line.includes(name), this.now());
     // A returning person meets the teammate on this shift, who says who they're taking over from.
     const introduce = (line: string) => context.handoverFrom && context.handoverFrom !== name ? `${line} ${handoverLine(name, context.handoverFrom, this.now())}` : line.includes(name) ? line : `${line} It's ${name} on duty today 🙂`;
     const body = returning
@@ -975,11 +975,11 @@ export class ConnectJourneys {
    * working through a problem) uses 1 credit, taken only after the answer exists. With no credits left,
    * the answer is held back and the person is shown how to earn more.
    */
-  private async converse(message: string, context: ConnectContext): Promise<ConnectReply | null> {
+  private async converse(message: string, context: ConnectContext, quick = false): Promise<ConnectReply | null> {
     if (!this.conversational) return null;
     const city = parsePlace(message).city ?? (context.identityId ? await this.store.lastCity(context.identityId).catch(() => null) : null);
     const reference = `${context.providerMessageId ?? `local:talk:${this.now().getTime()}`}`;
-    const out = await this.conversational({ message, history: context.history ?? [], city, assistantName: context.assistantName, firstName: firstNameOf(context.profileName), key: reference });
+    const out = await this.conversational({ message, history: context.history ?? [], city, assistantName: context.assistantName, firstName: firstNameOf(context.profileName), key: reference, quick, now: this.now() });
     if (!out) return null;
     // Question memory: every real question is kept with its town, so Benita learns what people ask.
     if (out.substantive) {

@@ -49,7 +49,7 @@ export function personalise(text: string, assistantName: string, firstName: stri
  * One line for a moment, picked at random from the library (never the same as last time), or null
  * when the library is unavailable. `pick` can be fixed in tests.
  */
-export function voiceLine(moment: VoiceMoment, assistantName: string, firstName: string | null = null, pick: (count: number) => number = (count) => Math.floor(Math.random() * count), library: WisdomLibrary | null = loadWisdomLibrary(), keep: (line: string) => boolean = () => true): string | null {
+export function voiceLine(moment: VoiceMoment, assistantName: string, firstName: string | null = null, pick: (count: number) => number = (count) => Math.floor(Math.random() * count), library: WisdomLibrary | null = loadWisdomLibrary(), keep: (line: string) => boolean = () => true, now: Date = new Date()): string | null {
   if (!library) return null;
   const lines = [...new Set(library.byCategory(moment).map((entry) => entry.response).filter((text) => !UNSUPPORTED.test(text) && keep(personalise(text, assistantName, firstName))))];
   if (!lines.length) return null;
@@ -57,7 +57,27 @@ export function voiceLine(moment: VoiceMoment, assistantName: string, firstName:
   const choices = lines.length > 1 ? lines.filter((text) => text !== previous) : lines;
   const chosen = choices[Math.min(choices.length - 1, Math.max(0, pick(choices.length)))];
   lastUsed.set(moment, chosen);
-  return personalise(chosen, assistantName, firstName);
+  return matchTimeOfDay(personalise(chosen, assistantName, firstName), now);
+}
+
+/** The part of the day in Harare (UTC+2 all year). */
+export function hararePartOfDay(now: Date = new Date()): "morning" | "afternoon" | "evening" | "night" {
+  const hour = new Date(now.getTime() + 2 * 3_600_000).getUTCHours();
+  return hour >= 5 && hour < 12 ? "morning" : hour >= 12 && hour < 17 ? "afternoon" : hour >= 17 && hour < 22 ? "evening" : "night";
+}
+
+/**
+ * Library lines are written for one time of day ("Good evening, Chipo") and were picked at random,
+ * so people got "Good evening" at lunchtime (17 Dec). Every greeting is set to the real time in Harare.
+ */
+export function matchTimeOfDay(line: string, now: Date = new Date()): string {
+  const part = hararePartOfDay(now);
+  const word = part === "night" ? "evening" : part;
+  const cased = (original: string, replacement: string) => original[0] === original[0].toUpperCase() ? replacement[0].toUpperCase() + replacement.slice(1) : replacement;
+  let out = line.replace(/\bgood (morning|afternoon|evening|day)\b/gi, (match) => cased(match, `good ${word}`));
+  out = out.replace(/^(morning|afternoon|evening)\b/i, (match) => cased(match, word));
+  if (part === "morning" || part === "afternoon") out = out.replace(/\bgood ?night\b/gi, (match) => cased(match, "have a good day"));
+  return out;
 }
 
 /** Recognises the everyday moments the library has lines for. Order matters: the first match wins. */

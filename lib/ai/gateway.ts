@@ -24,6 +24,14 @@ export interface AiRequest {
   history?: { role: "user" | "assistant"; content: string }[];
   /** 0 for extraction (the default); higher for natural conversation. */
   temperature?: number;
+  /**
+   * Hard limit for the whole call, every fallback model and the reading of the reply included.
+   * Defaults to the configured timeout. A chat reply that is late is worse than a plain one, so
+   * callers that have an instant fallback pass a short budget.
+   */
+  timeoutMs?: number;
+  /** Extra room for "thinking" models on top of the answer itself. Defaults to 600 tokens. */
+  thinkingTokens?: number;
 }
 
 const CHARS_PER_TOKEN = 3;
@@ -77,20 +85,23 @@ export class AiGateway {
 
       let last: AiResult = { ok: false, reason: "unavailable" };
       const models = config.models.length ? config.models : [config.model];
-      const started = Date.now();
+      const budget = Math.max(1000, Math.min(request.timeoutMs ?? Math.min(10000, config.timeoutMs), config.timeoutMs));
+      const deadline = Date.now() + budget;
+      // Another model is only worth trying with at least 2.5 seconds left; otherwise the caller's fallback is faster.
+      const timeLeft = () => deadline - Date.now() > 2500;
       for (const [index, model] of models.entries()) {
         // Fallbacks stop once the time budget is spent, so a WhatsApp reply is never held up for several timeouts.
-        if (index > 0 && Date.now() - started >= config.timeoutMs) break;
-        last = await this.attempt(request, model, index, inputTokens, worstCase);
+        if (index > 0 && !timeLeft()) break;
+        last = await this.attempt(request, model, index, inputTokens, worstCase, deadline);
         if (last.ok || !RETRYABLE.has(last.reason)) return last;
       }
       // Every configured model is gone (free models are retired without notice): find the free models
       // OpenRouter offers today and try those, so Wisdom repairs itself instead of going quiet.
-      if (!last.ok && last.reason === "model_access" && config.inputUsdPerMillion === 0 && Date.now() - started < config.timeoutMs) {
+      if (!last.ok && last.reason === "model_access" && config.inputUsdPerMillion === 0 && timeLeft()) {
         const fresh = (await this.currentFreeModels(config.baseUrl)).filter((model) => !models.includes(model)).slice(0, 3);
         for (const [offset, model] of fresh.entries()) {
-          if (Date.now() - started >= config.timeoutMs) break;
-          last = await this.attempt(request, model, models.length + offset, inputTokens, worstCase);
+          if (!timeLeft()) break;
+          last = await this.attempt(request, model, models.length + offset, inputTokens, worstCase, deadline);
           if (last.ok || !RETRYABLE.has(last.reason)) return last;
         }
       }
@@ -114,7 +125,7 @@ export class AiGateway {
   }
 
   /** One provider call for one model. Each attempt has its own ledger key so every paid attempt is counted. */
-  private async attempt(request: AiRequest, model: string, index: number, inputTokens: number, worstCase: number): Promise<AiResult> {
+  private async attempt(request: AiRequest, model: string, index: number, inputTokens: number, worstCase: number, deadline: number = Date.now() + (this.status as Extract<AiConfigStatus, { enabled: true }>).config.timeoutMs): Promise<AiResult> {
     const { config } = this.status as Extract<AiConfigStatus, { enabled: true }>;
     const ledgerKey = index === 0 ? request.key : `${request.key}~${index}`;
     const fail = async (reason: AiFailure, providerStatus?: number, providerMessage?: string): Promise<AiResult> => {
@@ -122,8 +133,12 @@ export class AiGateway {
       return { ok: false, reason, providerMessage };
     };
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), config.timeoutMs);
+    // The timer runs until the whole reply has been read. OpenRouter sends its headers at once and
+    // then keeps the body open while a slow model thinks, so a timer that stopped at the headers let a
+    // "How are you" wait over two minutes (17 Dec).
+    const timer = setTimeout(() => controller.abort(), Math.max(500, deadline - Date.now()));
     let response: Response;
+    try {
     try {
       const headers: Record<string, string> = { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" };
       // OpenRouter attribution is optional and contains no secrets.
@@ -136,7 +151,7 @@ export class AiGateway {
           model,
           temperature: request.temperature ?? 0,
           // Free models cost nothing, so they get room to think before answering; paid models keep the strict limit.
-          max_tokens: config.inputUsdPerMillion === 0 && config.outputUsdPerMillion === 0 ? config.maxOutputTokens + 2500 : config.maxOutputTokens,
+          max_tokens: config.inputUsdPerMillion === 0 && config.outputUsdPerMillion === 0 ? config.maxOutputTokens + (request.thinkingTokens ?? 600) : config.maxOutputTokens,
           // Free "thinking" models can spend the whole budget reasoning and return no answer: keep reasoning short and out of the reply.
           reasoning: { effort: "low", exclude: true },
           messages: [{ role: "system", content: request.system }, ...(request.history ?? []), { role: "user", content: request.user }],
@@ -148,8 +163,8 @@ export class AiGateway {
     } catch (error) {
       // The provider may have processed the request, so charge the worst case.
       await this.record(request, ledgerKey, model, inputTokens, config.maxOutputTokens, worstCase, true);
-      return fail(error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError" || /abort/i.test(error.message)) ? "timeout" : "unavailable");
-    } finally { clearTimeout(timer); }
+      return fail(isAbort(error) ? "timeout" : "unavailable");
+    }
 
     if (response.status === 429) return fail("rate_limited", 429);
     if (!response.ok) {
@@ -160,7 +175,13 @@ export class AiGateway {
       if (response.status >= 500) await this.record(request, ledgerKey, model, inputTokens, config.maxOutputTokens, worstCase, true);
       return fail(providerFailureReason(response.status), response.status, providerMessage);
     }
-    const data: unknown = await response.json().catch(() => null);
+    let data: unknown = null;
+    try { data = await response.json(); } catch (error) {
+      if (isAbort(error) || controller.signal.aborted) {
+        await this.record(request, ledgerKey, model, inputTokens, config.maxOutputTokens, worstCase, true);
+        return fail("timeout", response.status);
+      }
+    }
     const body = data && typeof data === "object" ? data as { choices?: { message?: { content?: unknown } }[]; usage?: { prompt_tokens?: unknown; completion_tokens?: unknown } } : null;
     const promptTokens = body?.usage?.prompt_tokens;
     const completionTokens = body?.usage?.completion_tokens;
@@ -170,6 +191,7 @@ export class AiGateway {
     const text = body?.choices?.[0]?.message?.content;
     if (typeof text !== "string" || !text.trim()) return fail("invalid_response", response.status);
     return { ok: true, text, costMicroUsd: cost };
+    } finally { clearTimeout(timer); }
   }
 
   private async reportFailure(failure: AiAttemptFailure): Promise<void> {
@@ -184,6 +206,10 @@ export class AiGateway {
       this.tripped = true;
     }
   }
+}
+
+function isAbort(error: unknown): boolean {
+  return error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError" || /abort/i.test(error.message));
 }
 
 /** Maps a provider HTTP status to a diagnosable failure reason. Never includes the status body. */

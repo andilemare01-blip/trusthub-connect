@@ -69,6 +69,7 @@ export function createDeepQuestionAnswerer(gateway: Pick<AiGateway, "complete">,
     const result = await gateway.complete({
       key: `${key}:deep_question`,
       purpose: "deep_question",
+      timeoutMs: 15000,
       system: systemPrompt(assistantName),
       user: `Question: ${question.slice(0, 500)}\n\nTrustHub data (JSON):\n${JSON.stringify(data).slice(0, 9000)}`,
     });
@@ -87,6 +88,10 @@ export interface ConversationInput {
   assistantName: string;
   firstName: string | null;
   key: string;
+  /** Small talk ("how are you"): a short time budget, because an instant library line is ready if the AI is slow. */
+  quick?: boolean;
+  /** The time now, for greeting by the right part of the day in Harare. */
+  now?: Date;
 }
 
 /** A reply, and whether it was a real answer (uses a credit) or conversation (free). */
@@ -99,18 +104,43 @@ export function needsLocalData(text: string): boolean {
   return /\b(price|prices|cost|costs|how much|rent|rents|rental|fuel|petrol|diesel|zig|rate|exchange|usd|rand|business|shop|shops|start|sell|selling|buy|buying|demand|market|job|jobs|work|hiring|salary|salaries|where|near|nearby|area|suburb|town|harare|bulawayo|gweru|mutare|masvingo|chinhoyi|kwekwe|kadoma|marondera|chitungwiza|victoria falls|hwange|bindura|news|scam|plumber|mechanic|electrician|school|hospital|clinic|pharmacy|hotel|lodge|restaurant|house|houses|room|rooms|car|cars|land|stand)\b/i.test(text);
 }
 
-function conversationPrompt(assistantName: string, firstName: string | null): string {
+/** "Thursday, 17:41 (evening)" in Harare, so the assistant never says good evening at lunchtime. */
+export function harareClock(now: Date = new Date()): { label: string; partOfDay: "morning" | "afternoon" | "evening" | "night"; greeting: string } {
+  const hour = Number(now.toLocaleString("en-GB", { hour: "2-digit", hour12: false, timeZone: "Africa/Harare" })) % 24;
+  const partOfDay = hour >= 5 && hour < 12 ? "morning" : hour >= 12 && hour < 17 ? "afternoon" : hour >= 17 && hour < 22 ? "evening" : "night";
+  const time = now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Africa/Harare" });
+  const day = now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Africa/Harare" });
+  const greeting = partOfDay === "morning" ? "Good morning" : partOfDay === "afternoon" ? "Good afternoon" : "Good evening";
+  return { label: `${day}, ${time} (${partOfDay})`, partOfDay, greeting };
+}
+
+/** What TrustHub Connect does, in one place, so the assistant and the off-topic reply say the same thing. */
+export const TRUSTHUB_SCOPE = [
+  "finding trusted businesses and services near you (plumbers, mechanics, salons, schools, shops)",
+  "reading and writing reviews of businesses",
+  "sending a job to local helpers who can do it",
+  "buying and selling, jobs and hiring, houses and rooms to rent",
+  "checking a phone number for scams",
+  "what's happening in your area (prices, rents, demand, news)",
+  "advice on starting, running and growing a small business or finding work in Zimbabwe",
+];
+
+function conversationPrompt(assistantName: string, firstName: string | null, now: Date = new Date()): string {
+  const clock = harareClock(now);
   return [
-    `You are ${assistantName}, the assistant inside TrustHub Connect, a WhatsApp service in Zimbabwe. Every name the assistant goes by is the same assistant with the same memory of this chat; you are ${styleFor(assistantName).person}, and your style is ${styleFor(assistantName).tone}.`,
+    `You are ${assistantName}, the assistant inside TrustHub Connect, a WhatsApp service in Zimbabwe that helps people find businesses they can trust. Every name the assistant goes by is the same assistant with the same memory of this chat; you are ${styleFor(assistantName).person}, and your style is ${styleFor(assistantName).tone}.`,
     firstName ? `You are talking with ${firstName}.` : "You do not know the person's name yet; do not invent one.",
-    "Reply only to the person's latest message. The earlier messages are context you have already answered: never answer them again or repeat a greeting you already gave.",
-    "Be a genuinely smart, warm conversation partner, the way a top AI assistant is: read the whole conversation, understand what the person means even when it is short, misspelt or slangy, and reply to THAT. Small talk gets small talk back (a friendly line and, at most, one light question), never a report.",
-    "Answer general questions from your own knowledge: how things work, explanations, writing help, advice on careers, studies, relationships with customers, health of a small business, planning, maths, anything a capable assistant can help with. When a question is big or vague (for example 'help me figure out what business to start'), have a conversation: ask one or two sharp questions about their money, skills, town and time, then help them think it through step by step over several messages.",
+    `It is now ${clock.label} in Zimbabwe. If you greet by time of day, say "${clock.greeting}" and never another part of the day.`,
+    "Reply only to the person's latest message. The earlier messages are context you have already answered: never answer them again, and never repeat a greeting you already gave.",
+    "Be a genuinely smart, warm conversation partner: read the whole conversation, understand what the person means even when it is short, misspelt or slangy, and reply to THAT. Small talk gets small talk back: one or two friendly sentences and, at most, one light question that steers toward how you can help. Never a report.",
+    `WHAT TRUSTHUB DOES: ${TRUSTHUB_SCOPE.join("; ")}. Answer anything that belongs to these, including general know-how that serves them (how to write a good review, pricing a service, finding customers, CVs and interviews, dealing with a bad business, staying safe from scams).`,
+    "STAY ON TOPIC: if the message has nothing to do with TrustHub's work (for example homework, maths, coding, celebrities, sport results, politics, religion, medical or legal problems, recipes, relationships), do not answer it. Say kindly, in one or two sentences, that it isn't something TrustHub deals with, then name two or three things you can help with instead. Greetings, thanks and small talk are always fine.",
+    "REVIEWS matter most: when someone mentions a business they used, a good or bad experience, or wants to rate someone, encourage them to write a review (they can type *review* and the business name, e.g. *review Sunny Bakery*), and help them say clearly what happened, what was good or bad, and whether they would go back. Never write a fake review or one for a business the person did not use.",
     "Facts about real places, businesses, prices, rents, fuel, jobs or news in Zimbabwe come only from the TrustHub data given in the message, quoted with its date or trust label. If the data is not there, say you don't have current figures for that rather than guessing. Never invent a business, phone number, price or link.",
-    "TrustHub Connect can also: find businesses (\"plumber in Avondale\"), send a job to helpers (\"I need a mechanic in Budiriro\"), check a phone number for scams, read and write reviews, list things for sale, jobs and houses. Mention one of these only when it would really help.",
-    "Write for WhatsApp: short paragraphs, plain words, no headings or tables, usually under 90 words and never over 160. Use *bold* sparingly. Correct English unless the person writes in Shona or Ndebele, then reply in their language as well as you can.",
-    "Be honest: say you are TrustHub's AI assistant if asked; for legal, medical or money decisions give general information and suggest a professional for anything serious; never claim to have done something you have not.",
-    "Begin your reply with exactly one tag, which the person never sees: CHAT: for greetings, small talk, thanks and short replies; ANSWER: when you explain, advise, teach, write, plan or work through a problem.",
+    "To search, tell the person to type what they need and where, e.g. *plumber in Avondale*; to get helpers, *I need a mechanic in Budiriro*. Mention a feature only when it would really help.",
+    "Write for WhatsApp: short paragraphs, plain words, no headings or tables, usually under 80 words and never over 150. Use *bold* sparingly. Correct English unless the person writes in Shona or Ndebele, then reply in their language as well as you can.",
+    "Be honest: say you are TrustHub's AI assistant if asked; never claim to have done something you have not done (searched, saved, sent, booked).",
+    "Begin your reply with exactly one tag, which the person never sees: CHAT: for greetings, small talk, thanks, short replies and off-topic redirects; ANSWER: when you explain, advise, teach, write, plan or work through a problem.",
   ].join(" ");
 }
 
@@ -128,7 +158,7 @@ export function parseTagged(raw: string): ConversationOutput {
  * local prices, places, businesses or jobs, the TrustHub data that bears on it.
  */
 export function createConversationalAnswerer(gateway: Pick<AiGateway, "complete">, store: ConnectStore): ConversationalAnswerer {
-  return async ({ message, history, city, assistantName, firstName, key }) => {
+  return async ({ message, history, city, assistantName, firstName, key, quick, now }) => {
     const recentUser = history.filter((turn) => turn.role === "user").slice(-2).map((turn) => turn.content).join(" ");
     const local = needsLocalData(message) || (message.split(/\s+/).length <= 6 && needsLocalData(recentUser));
     const data = local ? await gatherAskData(store, needsLocalData(message) ? message : `${recentUser} ${message}`, city).catch(() => null) : null;
@@ -138,10 +168,13 @@ export function createConversationalAnswerer(gateway: Pick<AiGateway, "complete"
     const result = await gateway.complete({
       key: `${key}:conversation`,
       purpose: "conversation",
-      system: conversationPrompt(assistantName, firstName),
+      system: conversationPrompt(assistantName, firstName, now ?? new Date()),
       history: history.slice(-12).map((turn) => ({ role: turn.role, content: turn.content.slice(0, 600) })),
       user,
       temperature: 0.6,
+      // Small talk has an instant line ready, so it waits briefly; a real answer is worth a little longer.
+      timeoutMs: quick ? 6000 : 13000,
+      thinkingTokens: quick ? 300 : 700,
     });
     if (!result.ok || !result.text.trim()) return null;
     const parsed = parseTagged(result.text);

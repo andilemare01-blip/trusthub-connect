@@ -159,6 +159,43 @@ function sameBusinessName(a: string, b: string): boolean {
 const GOODS = /\b(car|cars|vehicle|toyota|honda|nissan|mazda|mercedes|bmw|vw|volkswagen|ford|isuzu|hilux|fit|aqua|vitz|corolla|probox|fortuner|land ?cruiser|ranger|truck|kombi|motorbike|phone|iphone|samsung|tecno|infinix|laptop|tv|fridge|stove|sofa|bed|solar panel|inverter|generator|furniture)\b/i;
 
 /** Words that say how someone is shopping, not what they want; they never decide a match. */
+/** Other names people use for the same job, so "maid" also finds "Housekeeper" and "Domestic worker". */
+const JOB_SYNONYMS: string[][] = [
+  // Only real job titles: a vague word ("domestic", "security") also matches "domestic flights" or "social security".
+  ["maid", "housemaid", "housekeeper", "nanny", "cleaner"],
+  ["driver", "chauffeur"],
+  ["gardener", "groundsman"],
+  ["guard", "watchman"],
+  ["cook", "chef"],
+  ["teacher", "tutor", "lecturer"],
+  ["nurse", "caregiver", "carer"],
+  ["accountant", "bookkeeper"],
+  ["mechanic", "technician"],
+  ["builder", "bricklayer"],
+  ["salesperson", "representative"],
+  ["receptionist", "secretary"],
+  ["waiter", "waitress", "bartender"],
+];
+
+function jobAlternatives(words: string[]): string[][] {
+  const lower = words.map((word) => word.toLocaleLowerCase());
+  const group = JOB_SYNONYMS.find((names) => names.some((name) => lower.includes(name)));
+  if (!group) return [words];
+  // The words as typed first, then each other name for the same job on its own.
+  return [words, ...group.filter((name) => !lower.includes(name)).map((name) => [name])];
+}
+
+/** The same advert is often posted twice under different links: show it once. */
+function uniqueListings<T extends { title: string; city: string | null }>(items: T[]): T[] {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    const key = `${item.title.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()}|${(item.city ?? "").toLocaleLowerCase()}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 const SHOPPING_WORDS = new Set(["sale", "sell", "selling", "buy", "buying", "cheap", "cheapest", "used", "second", "hand", "want", "need", "looking", "price", "prices", "good", "nice", "best", "affordable", "rent", "renting", "let", "under", "below", "around", "about", "near", "jobs", "job", "vacancy", "vacancies", "hiring"]);
 
 function sourceHost(url: string | null | undefined): string | null {
@@ -893,7 +930,8 @@ export class ConnectJourneys {
     const place = parsePlace(query);
     const words = keywords(query).filter((word) => !SHOPPING_WORDS.has(word.toLocaleLowerCase()));
     // When the item is named ("Toyota Hilux"), the name decides; a broad category ("vehicles") would let any Toyota in.
-    const category = kind.category ?? (words.length ? null : categorise(query) === "general" ? null : categorise(query));
+    // A named job ("maid") must be in the advert; the broad "jobs" category alone would let every vacancy in.
+    const category = kind.journey === "jobs" && words.length ? null : kind.category ?? (words.length ? null : categorise(query) === "general" ? null : categorise(query));
     const budget = parsePrice(query);
     // For homes, a monthly-sized budget means renting; words like "buy" or "for sale" mean buying.
     const deal = kind.journey !== "houses" ? null
@@ -902,12 +940,24 @@ export class ConnectJourneys {
       : budget && budget.amount <= 15_000 ? "rent" : null;
     // A home search leaves out offices and shops unless they were asked for.
     const exclude = kind.journey === "houses" && !/\b(office|commercial|warehouse|industrial|shop|retail)\b/i.test(query) ? "\\m(office|offices|commercial|warehouse|industrial|shop|retail)\\M" : null;
-    let results = await this.store.searchListings({ intents: kind.intents, words, category, city: place.city, area: place.area, maxPrice: budget?.amount ?? null, deal, exclude, limit: 5 });
+    let results = await this.store.searchListings({ intents: kind.intents, words, category, city: place.city, area: place.area, maxPrice: budget?.amount ?? null, deal, exclude, limit: 8 });
+    if (kind.journey === "jobs" && words.length) {
+      // "maid" is also advertised as Housekeeper or Domestic worker: try the other names too.
+      for (const alternative of jobAlternatives(words).slice(1)) {
+        if (results.length >= 5) break;
+        results = [...results, ...await this.store.searchListings({ intents: kind.intents, words: alternative, category: null, city: place.city, area: place.area, maxPrice: budget?.amount ?? null, deal, exclude, limit: 5 })];
+      }
+    }
+    results = uniqueListings(results.filter((item, index, all) => all.findIndex((other) => other.id === item.id) === index)).slice(0, 5);
     // Nothing in that town: show what there is elsewhere rather than nothing (a car or a job can travel).
     let elsewhere = false;
     if (!results.length && place.city && kind.journey !== "houses" && words.length) {
       // Elsewhere, only listings that name the thing itself count, not anything in the same broad category.
-      results = await this.store.searchListings({ intents: kind.intents, words, category: null, city: null, area: null, maxPrice: budget?.amount ?? null, deal, exclude, limit: 5 });
+      for (const alternative of kind.journey === "jobs" ? jobAlternatives(words) : [words]) {
+        if (results.length >= 5) break;
+        results = [...results, ...await this.store.searchListings({ intents: kind.intents, words: alternative, category: null, city: null, area: null, maxPrice: budget?.amount ?? null, deal, exclude, limit: 5 })];
+      }
+      results = uniqueListings(results).slice(0, 5);
       elsewhere = results.length > 0;
     }
     await this.store.logSearch({ identityId: context.identityId, journey: kind.journey, category: category ?? words[0] ?? null, city: place.city, area: place.area, queryText: clip(query, 200), resultCount: results.length, sourceMessageId: context.providerMessageId ? `${context.providerMessageId}:${kind.journey}` : null }).catch(() => undefined);

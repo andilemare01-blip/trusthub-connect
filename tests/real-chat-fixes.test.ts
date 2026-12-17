@@ -129,3 +129,21 @@ test("branches show their street, the town once, and customers can report wrong 
   assert.equal(store.corrections.length, 1);
   assert.deepEqual(store.corrections[0].businessIds.sort(), ["a1111111-1111-4111-8111-111111111111", "b2222222-2222-4222-8222-222222222222"]);
 });
+
+test("'Maid anywhere' finds housekeeping jobs only, never unrelated vacancies, and each advert once", async () => {
+  const { say, store } = chat();
+  const at = "2026-12-17T10:00:00.000Z";
+  const job = (id: string, title: string, city: string | null) => ({ id, intent: "recruiting" as const, category: "jobs", title, priceText: null, city, area: null, phone: null, status: "approved" as const, createdAt: at });
+  store.listings.push(
+    job("j1", "Sales & Marketing Executives", "Harare"), job("j2", "Sales & Marketing Executives", "Harare"),
+    job("j3", "Cake Decorator (Cake Fairy Byo)", "Bulawayo"), job("j4", "Driver", "Harare"),
+    job("j5", "Housekeeper (1 Post) – Holy Cross Lodges", "Chirumanzu"),
+  );
+  await say("menu.jobs");
+  await say("btn.find_work");
+  const found = (await say("Maid anywhere")).reply ?? "";
+  assert.match(found, /Housekeeper/);
+  assert.doesNotMatch(found, /Sales|Cake|Driver/);
+  const sales = (await say("sales jobs")).reply ?? "";
+  assert.equal(sales.match(/Sales & Marketing Executives/g)?.length, 1);
+});

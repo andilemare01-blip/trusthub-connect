@@ -29,9 +29,11 @@ export interface ChiefRun {
 }
 
 export async function teamReport(db: ChiefDb): Promise<TeamReport> {
-  const result = await db.rpc("team_report", {});
+  const [result, trust] = await Promise.all([db.rpc("team_report", {}), db.rpc("trust_queue", {})]);
   if (result.error || !result.data) throw new Error(`Team report failed: ${result.error?.message ?? "no data"}`);
-  return result.data as TeamReport;
+  const report = result.data as TeamReport;
+  report.trust = trust.error ? null : trust.data as TeamReport["trust"];
+  return report;
 }
 
 /** Everything the command centre shows: the live report, each department's status and the latest briefing. */

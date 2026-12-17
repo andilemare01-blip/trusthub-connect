@@ -20,6 +20,7 @@ export function buildBriefing(report: TeamReport, assessment: TeamAssessment, no
     `• People: ${fmt(people.total)} total, ${fmt(people.new7d)} new this week, ${fmt(people.active24h)} active yesterday`,
     `• Messages: ${fmt(people.messages24h)} yesterday, ${fmt(people.messages7d)} this week`,
     `• Reviews: ${fmt(report.reviews.total)} (${fmt(report.reviews.new7d)} new) · Helpers: ${fmt(report.matchmaker.helpers)} · Owners verified: ${fmt(report.directory.claimedByOwners)}`,
+    `• Businesses: ${fmt(report.directory.businesses)} listed · ${fmt(report.trust?.reviewedBusinesses)} with reviews · ${fmt(report.trust?.verified)} TrustHub verified`,
     "",
     "*The team*",
     ...assessment.departments.map((department) => `${DOT[department.health]} ${department.emoji} ${department.agent} (${department.title}): ${department.headline}`),

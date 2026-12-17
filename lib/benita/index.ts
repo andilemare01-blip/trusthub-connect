@@ -1,3 +1,4 @@
+import { trustLine, type TrustSummary } from "../trust/summary.ts";
 /**
  * Benita: the knowledge engine behind Wisdom. Everything the app knows about
  * places, providers, things for sale and public facts comes back through one
@@ -29,6 +30,8 @@ export interface BenitaResult {
   sourceKey: string | null;
   sourceUrl: string | null;
   score: number;
+  /** What reviews say, attached after the search when the trust engine knows the business. */
+  trust?: TrustSummary | null;
 }
 
 export interface BenitaQuery {
@@ -135,7 +138,9 @@ export function benitaLine(result: BenitaResult, index: number): string {
   const chat = waLink(result.whatsapp) ?? waLink(result.phone);
   const contact = chat ? `WhatsApp: ${chat}` : callNumber(result.phone) ? `Call: ${callNumber(result.phone)}` : null;
   const from = result.tier === "discovered" && host(result.sourceUrl) ? ` (${host(result.sourceUrl)})` : "";
-  return `${index + 1}. *${cut(result.name, 60)}*${facts ? ` · ${facts}` : ""}\n   ${contact ? `${contact} · ` : ""}${result.tierLabel}${from}`;
+  const trust = trustLine(result.trust);
+  const label = result.trust?.verified ? "TrustHub verified" : result.tierLabel;
+  return `${index + 1}. *${cut(result.name, 60)}*${facts ? ` · ${facts}` : ""}\n   ${contact ? `${contact} · ` : ""}${label}${from}${trust ? `\n   ${trust}` : ""}`;
 }
 
 /** A complete reply for a list of Benita results. */

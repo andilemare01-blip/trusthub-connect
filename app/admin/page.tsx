@@ -508,6 +508,8 @@ function CommandCentre({ api }: { api: Api }) {
             </section>
           </div>
 
+          <TrustDecisions api={api} onDecided={() => { void load(); }} />
+
           {quality?.failures.length ? (
             <section className={styles.panel} style={{ marginBottom: 16 }}>
               <h2>🔍 James found problems in last night&apos;s test</h2>
@@ -528,6 +530,45 @@ function CommandCentre({ api }: { api: Api }) {
         </>
       ) : null}
     </>
+  );
+}
+
+interface TrustItem { business_id: string; name: string; city: string | null; category: string | null; suggestion: "verify" | "warn"; reason: string | null; score: number; rating: number; reviews: number; verified_visits: number; known_for: string[]; complaints: string[] }
+interface TrustQueue { reviewedBusinesses: number; verified: number; warnings: number; toVerify: number; toWarn: number; items: TrustItem[] }
+
+/** Emily (reviews) and Daniel (Trust & Safety) suggest; the founder decides. Customers only ever see the result. */
+function TrustDecisions({ api, onDecided }: { api: Api; onDecided: () => void }) {
+  const [queue, setQueue] = useState<TrustQueue | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const load = useCallback(() => api<{ queue: TrustQueue }>("/api/admin/trust").then((body) => { setQueue(body.queue); setError(null); }).catch((failure) => setError(failure instanceof Error ? failure.message : "Trust decisions unavailable.")), [api]);
+  useEffect(() => { void load(); }, [load]);
+  async function decide(item: TrustItem, status: "verified" | "warning" | "none") {
+    setBusy(item.business_id);
+    try { await api("/api/admin/trust", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ businessId: item.business_id, status }) }); await load(); onDecided(); }
+    catch (failure) { setError(failure instanceof Error ? failure.message : "Decision not saved."); }
+    finally { setBusy(null); }
+  }
+  const nice = (codes: string[]) => codes.map((code) => code.replace(/_/g, " ")).join(", ");
+  return (
+    <section className={styles.panel} style={{ marginBottom: 16 }}>
+      <h2>Trust decisions</h2>
+      <p className={styles.muted}>Benita reads every review from the app and WhatsApp for the ten Trust DNA qualities and for scam warning signs. {queue ? `${queue.reviewedBusinesses} businesses have reviews · ${queue.verified} verified · ${queue.warnings} with a warning.` : ""} Customers never see the score, only a verified badge or a warning you approve here.</p>
+      {error ? <p className={styles.error}>{error}</p> : null}
+      {queue && !queue.items.length ? <p className={styles.muted}>Nothing to decide right now. Suggestions appear when a business has 3 or more reviewers, or when reviews describe a scam.</p> : null}
+      {queue?.items.map((item) => (
+        <div key={item.business_id} className={styles.line} style={{ alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
+          <span style={{ flex: "1 1 320px" }}>
+            <b>{item.suggestion === "warn" ? "🛡️ Daniel suggests a warning" : "⭐ Emily suggests TrustHub verified"}: {item.name}</b>{item.city ? `, ${item.city}` : ""}<br />
+            <span className={styles.muted}>{item.reason ?? ""} · rating {item.rating} from {item.reviews} reviews · trust score {item.score}{item.known_for.length ? ` · known for ${nice(item.known_for)}` : ""}{item.complaints.length ? ` · complaints: ${nice(item.complaints)}` : ""}</span>
+          </span>
+          <span style={{ display: "flex", gap: 8 }}>
+            <button type="button" className={styles.pillOn} disabled={busy === item.business_id} onClick={() => void decide(item, item.suggestion === "warn" ? "warning" : "verified")}>{item.suggestion === "warn" ? "Warn customers" : "Verify"}</button>
+            <button type="button" className={styles.pill} disabled={busy === item.business_id} onClick={() => void decide(item, "none")}>Not now</button>
+          </span>
+        </div>
+      ))}
+    </section>
   );
 }
 

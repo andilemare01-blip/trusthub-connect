@@ -1,3 +1,4 @@
+import { orderByTrust } from "../trust/summary.ts";
 import type { AnswerResolver } from "../answer-resolution/resolver";
 import type { NormalizedRequest, ResolutionResult, ResolverContext } from "../answer-resolution/types";
 import type { ConversationMessage } from "../../types/conversation";
@@ -617,7 +618,11 @@ export class ConversationCoordinator {
       // Keep the results that are plainly the thing asked for ("Aquaseal Plumbers", not "Laundry Mart"), when there are any.
       // When there are none, the related ones are kept and the reply labels each as related.
       const plain = found.filter((result) => plainlyMatches(result, request));
-      return sortByArea(plain.length ? plain : found, request.location?.area).slice(0, 5);
+      const picked = plain.length ? plain : found;
+      // What reviews say travels with each result; trusted businesses rise, warned ones sink.
+      const trust = this.connect.store.trustFor ? await this.connect.store.trustFor(picked.map((result) => result.businessId ?? "").filter(Boolean)).catch(() => new Map()) : new Map();
+      const withTrust = picked.map((result) => ({ ...result, trust: result.businessId ? trust.get(result.businessId) ?? null : null }));
+      return sortByArea(orderByTrust(withTrust, (result) => result.trust), request.location?.area).slice(0, 5);
     } catch (error) {
       console.error(JSON.stringify({ event: "benita.search_failed", errorType: error instanceof Error ? error.name : "unknown" }));
       return [];

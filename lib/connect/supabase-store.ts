@@ -1,3 +1,4 @@
+import type { TrustSummary } from "../trust/summary.ts";
 /**
  * Supabase implementation of the Connect store. Server-only: it is built with
  * the service-role client, and every table it writes is closed to the public
@@ -396,6 +397,19 @@ export class SupabaseConnectStore implements ConnectStore {
   async creditBalance(identityId: string): Promise<number> {
     return rows(await this.db.from("connect_credit_ledger").select("delta").eq("whatsapp_identity_id", identity(identityId)).limit(5000), "Read credits")
       .reduce((sum, row) => sum + (Number(row.delta) || 0), 0);
+  }
+
+  async trustFor(businessIds: string[]): Promise<Map<string, TrustSummary>> {
+    const ids = [...new Set(businessIds.filter((id) => UUID.test(id)))].slice(0, 100);
+    if (!ids.length) return new Map();
+    const found = rows(await this.db.from("business_trust").select("business_id,rating,reviews,verified_visits,known_for,complaints,status,scam_reasons").in("business_id", ids).limit(100), "Read trust");
+    return new Map(found.map((row) => [String(row.business_id), {
+      businessId: String(row.business_id), rating: Number(row.rating) || 0, reviews: Number(row.reviews) || 0, verifiedVisits: Number(row.verified_visits) || 0,
+      knownFor: Array.isArray(row.known_for) ? row.known_for.map(String) : [], complaints: Array.isArray(row.complaints) ? row.complaints.map(String) : [],
+      verified: row.status === "verified", warning: row.status === "warning",
+      // Reasons are shown only once a person has approved the warning.
+      warningReasons: row.status === "warning" && Array.isArray(row.scam_reasons) ? row.scam_reasons.map(String) : [],
+    } satisfies TrustSummary]));
   }
 
   async benitaSearch(query: BenitaQuery): Promise<BenitaResult[]> {

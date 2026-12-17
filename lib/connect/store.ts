@@ -1,3 +1,4 @@
+import type { TrustSummary } from "../trust/summary.ts";
 import type { DemandReport } from "../demand/report.ts";
 import type { BenitaFact, BenitaQuery, BenitaResult } from "../benita/index.ts";
 
@@ -270,6 +271,8 @@ export interface ConnectStore {
   activity(identityId: string): Promise<IdentityActivity>;
   /** Benita: one ranked search over every place, provider and listing, each with its trust tier. */
   benitaSearch(query: BenitaQuery): Promise<BenitaResult[]>;
+  /** What reviews say about each business (rating, known for, complaints, warning), from the trust engine. */
+  trustFor?(businessIds: string[]): Promise<Map<string, TrustSummary>>;
   /** Benita: the latest public facts (fuel ceilings, exchange rates), optionally by key prefix. */
   currentFacts(prefix?: string | null): Promise<BenitaFact[]>;
   /** Benita: look something up live (open map, then the web), save what is found, and return how many were saved. */
@@ -428,6 +431,10 @@ export class InMemoryConnectStore implements ConnectStore {
   }
   benitaResults: BenitaResult[] = [];
   facts: BenitaFact[] = [];
+  trust = new Map<string, TrustSummary>();
+  async trustFor(businessIds: string[]) {
+    return new Map(businessIds.filter((id) => this.trust.has(id)).map((id) => [id, this.trust.get(id)!]));
+  }
   async benitaSearch(query: BenitaQuery) {
     const words = query.text.toLocaleLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= 3);
     return this.benitaResults.filter((result) => {

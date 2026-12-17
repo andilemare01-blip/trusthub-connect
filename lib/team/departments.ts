@@ -63,6 +63,8 @@ export interface TeamReport {
   money: { paymentsConfirmed: Count; paymentsWaiting: Count; agents: Count; referred: Count; ownerClaimsWaiting: Count };
   quality: { at: string; result: QualityResult } | null;
   lastBriefing: { at: string; status: string } | null;
+  /** The trust engine's queue: reviewed businesses and the suggestions waiting for the founder. */
+  trust?: { reviewedBusinesses: Count; verified: Count; warnings: Count; toVerify: Count; toWarn: Count } | null;
 }
 
 export interface QualityResult { passed: number; failed: number; failures: { scenario: string; problem: string }[] }
@@ -136,8 +138,15 @@ export function assessTeam(report: TeamReport, env: { paidModel: boolean; briefi
 
   // Safety
   const openScams = n(report.safety.open);
-  const safety = status("safety", openScams > 3 ? "red" : openScams ? "amber" : "green", `${plural(n(report.safety.reports7d), "scam report")} this week, ${plural(openScams, "open report")}`, openScams ? [`${plural(openScams, "scam report")} waiting for you`] : []);
+  const toWarn = n(report.trust?.toWarn);
+  const toVerify = n(report.trust?.toVerify);
+  const safety = status("safety", openScams > 3 || toWarn > 2 ? "red" : openScams || toWarn ? "amber" : "green", `${plural(n(report.safety.reports7d), "scam report")} this week, ${plural(n(report.trust?.warnings), "business warning", "business warnings")} in place`, [
+    ...(openScams ? [`${plural(openScams, "scam report")} waiting for you`] : []),
+    ...(toWarn ? [`${plural(toWarn, "business", "businesses")} whose reviews describe scams or very bad service`] : []),
+  ]);
   if (openScams) recommend(1, "Daniel", `Confirm or dismiss the ${plural(openScams, "open scam report")} in Admin → To check.`);
+  if (toWarn) recommend(1, "Daniel", `Reviews of ${plural(toWarn, "business", "businesses")} describe scams or very bad service. Look at them in Command centre → Trust decisions and decide whether customers should be warned.`);
+  if (toVerify) recommend(2, "Emily", `${plural(toVerify, "business", "businesses")} earned "TrustHub verified" from their reviews. Approve them in Command centre → Trust decisions.`);
 
   // Matchmaker
   const helpers = n(report.matchmaker.helpers);

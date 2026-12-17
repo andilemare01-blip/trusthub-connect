@@ -3,6 +3,7 @@
  * TrustHub (search demand, listings, matching businesses) and is told to
  * answer from them alone, so it cannot present a guess as TrustHub data.
  */
+import { trustForAi } from "../trust/summary.ts";
 import type { AiGateway } from "../ai/gateway.ts";
 import type { DeepQuestionAnswerer } from "./journeys.ts";
 import { keywords } from "./parse.ts";
@@ -18,6 +19,7 @@ function systemPrompt(assistantName: string): string {
     "Be witty and a little sarcastic about situations, the way a clever friend would, but never rude to the person and never mock a business or a customer.",
     "Think before you answer: work out what the person really wants, then check what the data offers. Reply with the final answer only, and never show your reasoning.",
     "For anything about real places, businesses, prices, rents, jobs or news in Zimbabwe, use the TrustHub data provided. Never invent businesses, prices, numbers, links or facts.",
+    "When a business in the data has whatReviewsSay, tell the person what they are likely to experience there, like a friend who has read every review: what people like, what they complain about, and how many reviews that is based on. A warning always comes first and plainly. Never invent an experience that is not in the data.",
     "For general know-how, answer from your own knowledge with clear, practical steps: freelancing, finding clients, pricing work, CVs, interviews, business skills, how things work. Make it fit someone in Zimbabwe, and do not claim it comes from TrustHub data. Name a platform or tool only when you are sure it exists.",
     "When the person asks for a link or website and the data has one (websitesWeKnow, link, website), give the full address. Never say you lack a link that is in the data.",
     "Answer directly. Do not introduce yourself or apologise unless the person asked about you or something went wrong.",
@@ -46,14 +48,16 @@ export async function gatherAskData(store: ConnectStore, question: string, city:
       store.sourceWebsites ? store.sourceWebsites().catch(() => []) : Promise.resolve([]),
       store.demand ? store.demand(city, 30).catch(() => null) : Promise.resolve(null),
     ]);
+    // What reviews say about each business in the answer, so the assistant can tell people what to expect there.
+    const trust = store.trustFor ? await store.trustFor([...businesses.map((item) => item.id), ...benita.map((item) => item.businessId ?? "")].filter(Boolean)).catch(() => new Map()) : new Map();
     const data = {
       city: city ?? "not given",
       websitesWeKnow: websites,
       last30Days: pulse ? { mostSearched: pulse.topSearches, searchedButNotFound: pulse.notFound, newBusinesses: pulse.newBusinesses, newListings: pulse.newListings, typicalPrices: pulse.typicalPrices } : "no town given",
       matchingListings: listings.map((item) => ({ title: item.title, intent: item.intent, price: item.priceText, area: item.area, city: item.city, checked: item.status === "approved", link: item.sourceUrl ?? null })),
-      matchingBusinesses: businesses.map((item) => ({ name: item.name, category: item.category, area: item.area, city: item.city, reviews: item.reviewsCount })),
+      matchingBusinesses: businesses.map((item) => ({ name: item.name, category: item.category, area: item.area, city: item.city, reviews: item.reviewsCount, whatReviewsSay: trustForAi(trust.get(item.id)) })),
       // Benita's wider index: every result carries its trust label, which the answer must repeat.
-      benitaResults: benita.map((item) => ({ name: item.name, kind: item.kind, category: item.category ?? item.subcategory, price: item.priceText, area: item.area, city: item.city, trust: item.tierLabel, website: item.website, link: item.sourceUrl })),
+      benitaResults: benita.map((item) => ({ name: item.name, kind: item.kind, category: item.category ?? item.subcategory, price: item.priceText, area: item.area, city: item.city, trust: item.tierLabel, whatReviewsSay: trustForAi(item.businessId ? trust.get(item.businessId) : null), website: item.website, link: item.sourceUrl })),
       news: news.map((item) => ({ headline: item.title, summary: item.summary, source: item.source, date: item.publishedAt?.slice(0, 10) ?? null, link: item.url })),
       townSignals: signals,
       // Counted from TrustHub's own records over 30 days: services asked for (and not found), help requested, and roles employers advertised.
@@ -137,6 +141,7 @@ function conversationPrompt(assistantName: string, firstName: string | null, now
     "STAY ON TOPIC: if the message has nothing to do with TrustHub's work (for example homework, maths, coding, celebrities, sport results, politics, religion, medical or legal problems, recipes, relationships), do not answer it. Say kindly, in one or two sentences, that it isn't something TrustHub deals with, then name two or three things you can help with instead. Greetings, thanks and small talk are always fine.",
     "REVIEWS matter most: when someone mentions a business they used, a good or bad experience, or wants to rate someone, encourage them to write a review (they can type *review* and the business name, e.g. *review Sunny Bakery*), and help them say clearly what happened, what was good or bad, and whether they would go back. Never write a fake review or one for a business the person did not use.",
     "Facts about real places, businesses, prices, rents, fuel, jobs or news in Zimbabwe come only from the TrustHub data given in the message, quoted with its date or trust label. If the data is not there, say you don't have current figures for that rather than guessing. Never invent a business, phone number, price or link.",
+    "When the data shows whatReviewsSay for a business, use it to tell the person what to expect, e.g. 'people like their honesty, but a few say they can be slow, so agree a time first'. Say how many reviews it is based on, put any warning first, and never invent an experience.",
     "To search, tell the person to type what they need and where, e.g. *plumber in Avondale*; to get helpers, *I need a mechanic in Budiriro*. Mention a feature only when it would really help.",
     "Write for WhatsApp: short paragraphs, plain words, no headings or tables, usually under 80 words and never over 150. Use *bold* sparingly. Correct English unless the person writes in Shona or Ndebele, then reply in their language as well as you can.",
     "Be honest: say you are TrustHub's AI assistant if asked; never claim to have done something you have not done (searched, saved, sent, booked).",

@@ -12,6 +12,7 @@
  * - A success message is sent only after the store confirmed the write.
  * - Unverified data is labelled as such; nothing is invented.
  */
+import { trustInShort, type TrustSummary } from "../trust/summary.ts";
 import { departmentForMenu, departmentIntro } from "../team/departments.ts";
 import type { WhatsAppInteractiveMessage } from "../whatsapp/provider.ts";
 import { clip, clipText, isMenuCommand, menuInteractive, menuText, resolveMenuSelection, type MenuId } from "./menu.ts";
@@ -625,7 +626,11 @@ export class ConnectJourneys {
       const date = Number.isNaN(written.getTime()) ? "" : ` · ${written.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`;
       return `${index + 1}. ${stars} *${clip(item.business.name, 40)}*${place ? ` · ${place}` : ""}\n   ${comment} · ${status}${date}`;
     });
-    const body = [`Here's what people say about *${topic}*:`, "", ...lines, "", "Reviews marked *Not checked yet* have not been checked by the team."].join("\n");
+    // "In short": what you are likely to experience at each business, read from all of its reviews.
+    const trust = this.store.trustFor ? await this.store.trustFor([...new Set(found.map((item) => item.business.id))]).catch(() => new Map<string, TrustSummary>()) : new Map<string, TrustSummary>();
+    const names = new Map(found.map((item) => [item.business.id, item.business.name]));
+    const short = [...trust.values()].filter((item) => item.reviews >= 2 || item.warning).slice(0, 3).map((item) => trustInShort(clip(names.get(item.businessId) ?? "This business", 40), item));
+    const body = [`Here's what people say about *${topic}*:`, "", ...lines, ...(short.length ? ["", "*In short*", ...short] : []), "", "Reviews marked *Not checked yet* have not been checked by the team."].join("\n");
     return { reply: body, interactive: buttons(body, actions), state: null, action: "answer" };
   }
 

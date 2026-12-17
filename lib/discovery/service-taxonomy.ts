@@ -184,8 +184,36 @@ export class ServiceTaxonomy {
   /** A new, additional concept without touching the built-in list. */
   extend(extra: ServiceConcept[]): ServiceTaxonomy { return new ServiceTaxonomy([...this.concepts, ...extra]); }
 
+  private words: string[] | null = null;
+  private known: Set<string> | null = null;
+
+  /**
+   * "mechanc" is a mechanic, "plumbr" a plumber: a word close to one service word (one slip in a short
+   * word, two in a long one) is read as that word. Only used when nothing matched as typed.
+   */
+  correctTypos(text: string): string {
+    this.words ??= [...new Set(this.index.map((entry) => entry.phrase).filter((phrase) => !phrase.includes(" ") && phrase.length >= 5))];
+    // Every word the taxonomy already uses, in any phrase, is spelt right by definition.
+    this.known ??= new Set(this.index.flatMap((entry) => entry.phrase.split(" ")));
+    let changed = false;
+    const out = text.split(" ").map((word) => {
+      if (word.length < 5 || FILLER.has(word) || /\d/.test(word) || this.known!.has(word) || COMMON_WORDS.has(word)) return word;
+      const limit = word.length >= 8 ? 2 : 1;
+      let best: string | null = null;
+      let bestDistance = limit + 1;
+      for (const candidate of this.words!) {
+        if (Math.abs(candidate.length - word.length) > limit || candidate === word) continue;
+        const distance = editDistance(word, candidate, limit);
+        if (distance < bestDistance) { best = candidate; bestDistance = distance; }
+      }
+      if (best && bestDistance <= limit) { changed = true; return best; }
+      return word;
+    });
+    return changed ? out.join(" ") : text;
+  }
+
   /** Interprets a service phrase or a short natural-language request. */
-  resolve(input: string | null | undefined): ServiceIntent | null {
+  resolve(input: string | null | undefined, corrected = false): ServiceIntent | null {
     const text = normalizeServiceText(input);
     if (!text) return null;
     const content = text.split(" ").filter((word) => !FILLER.has(word));
@@ -210,6 +238,13 @@ export class ServiceTaxonomy {
       return { kind: "ambiguous", options, question: ambiguityQuestion(options) };
     }
     if (found.length === 1) return { kind: "concept", concept: found[0].concept, matched: found[0].phrase, via: found[0].via };
+    if (!corrected) {
+      const fixed = this.correctTypos(text);
+      if (fixed !== text) {
+        const retried = this.resolve(fixed, true);
+        if (retried && retried.kind !== "unknown") return retried;
+      }
+    }
     return content.length ? { kind: "unknown", term: bare } : null;
   }
 
@@ -221,6 +256,28 @@ export class ServiceTaxonomy {
     this.termCache.set(concept.id, terms);
     return terms;
   }
+}
+
+/** Everyday words that sit one letter from a trade word and must never be "corrected" into one. */
+const COMMON_WORDS = new Set(["start", "starts", "stars", "shops", "house", "houses", "shoes", "hotel", "about", "there", "where", "their", "would", "could", "should", "great", "money", "price", "prices", "later", "today", "night", "light", "right", "water", "power", "phone", "phones", "place", "places", "close", "cheap", "quick", "fresh", "never", "under", "after", "again", "thing", "things", "people", "please", "thanks", "first", "every", "still", "other", "those", "these", "think", "small", "store", "stores", "food", "cakes", "bread", "staff", "service", "friendly", "rental", "rentals", "company", "school", "schools"]);
+
+/** Levenshtein distance, giving up early once it passes `limit`. */
+function editDistance(a: string, b: string, limit: number): number {
+  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= a.length; i += 1) {
+    const current = [i];
+    let rowBest = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      current[j] = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost);
+      // A swap of two neighbouring letters ("mechainc") counts as one slip.
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) current[j] = Math.min(current[j], (previous[j - 2] ?? 0) + 1);
+      rowBest = Math.min(rowBest, current[j]);
+    }
+    if (rowBest > limit) return limit + 1;
+    previous = current;
+  }
+  return previous[b.length];
 }
 
 function ambiguityQuestion(options: ServiceConcept[]): string {

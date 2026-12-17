@@ -1,5 +1,5 @@
 import type { NormalizedRequest } from "../answer-resolution/types";
-import { SERVICE_TAXONOMY, isFocusedServiceRequest } from "../discovery/service-taxonomy.ts";
+import { SERVICE_TAXONOMY, isFocusedServiceRequest, normalizeServiceText } from "../discovery/service-taxonomy.ts";
 import { recognizeNonSearchIntent } from "../conversation-coordinator/intents.ts";
 
 /** "How about …", "What about …" and "Any … in …" are ordinary search wording, not questions. */
@@ -61,6 +61,7 @@ function splitServiceAndLocation(phrase: string, existingLocation: string | null
   const locationMatch = withoutName.match(LOCATION_PHRASE);
   const locationPhrase = locationMatch ? cleanPhrase(locationMatch[1]) : existingLocation;
   const categoryPhrase = cleanPhrase(locationMatch ? withoutName.slice(0, locationMatch.index) : withoutName)
+    .replace(/^(?:actually\s+|just\s+)?(?:to\s+)?(?:find|get|hire|see|look for|search for|talk to|speak to)\s+/i, "")
     .replace(/^(?:(?:me\s+)?(?:a|an|the|any|good|local|reliable)\s+)+/i, "");
   return { categoryPhrase, locationPhrase };
 }
@@ -68,7 +69,11 @@ function splitServiceAndLocation(phrase: string, existingLocation: string | null
 /** Adds the taxonomy's reading of a category phrase; a phrase with several plausible meanings becomes a question. */
 function annotate(text: string, category: string, locationPhrase: string | null, recommendation: boolean): NormalizedRequest {
   const intent = SERVICE_TAXONOMY.resolve(category);
-  if (intent?.kind === "concept") return build(text, category, locationPhrase, recommendation, intent.concept.id);
+  // A misspelt trade ("mechanc") is shown back spelt right.
+  const typed = normalizeServiceText(category);
+  // A misspelt trade, or one wrapped in extra words, is shown back as the trade itself.
+  const spelt = intent?.kind === "concept" && (SERVICE_TAXONOMY.correctTypos(typed) !== typed || typed.split(" ").length > intent.matched.split(" ").length + 1) ? intent.concept.label : category;
+  if (intent?.kind === "concept") return build(text, spelt, locationPhrase, recommendation, intent.concept.id);
   if (intent?.kind === "ambiguous") return build(text, null, locationPhrase, recommendation, null, { question: intent.question, options: intent.options.map((option) => option.label) });
   return build(text, category, locationPhrase, recommendation, null);
 }
@@ -125,7 +130,7 @@ export function parseLocalSearchRequest(text: string): NormalizedRequest | undef
   const recommendation = /\b(?:recommend|good|reliable|best)\b/i.test(trimmed);
   const core = cleanPhrase(locationMatch ? withoutName.slice(0, locationMatch.index) : withoutName);
   const intent = SERVICE_TAXONOMY.resolve(core);
-  if (intent?.kind === "concept" && isFocusedServiceRequest(core, intent.matched, intent.via)) {
+  if (intent?.kind === "concept" && isFocusedServiceRequest(SERVICE_TAXONOMY.correctTypos(normalizeServiceText(core)), intent.matched, intent.via)) {
     return build(trimmed, intent.via === "ask" ? intent.concept.label : intent.matched, locationPhrase, recommendation, intent.concept.id);
   }
   if (intent?.kind === "ambiguous" && core.split(/\s+/).length <= 8) {

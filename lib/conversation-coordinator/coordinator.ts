@@ -48,7 +48,7 @@ import { ConnectJourneys, type ConnectContext, type ConnectReply } from "../conn
 import { InMemoryConnectStore, type ConnectStore } from "../connect/store.ts";
 import { clip, clipText, menuInteractive } from "../connect/menu.ts";
 import { correctTown, parsePlace } from "../connect/parse.ts";
-import { unclearLine } from "../connect/persona.ts";
+import { isOffTopic, offTopicLine, unclearLine } from "../connect/persona.ts";
 import { suggestRoutes, type RouteSuggestion } from "../connect/intent-classifier.ts";
 import type { ConnectRoute } from "../connect/intent-routes.ts";
 import { benitaAreaReply, benitaLine, benitaReply, factIntent, factReply, sortByArea, type BenitaResult } from "../benita/index.ts";
@@ -82,6 +82,10 @@ function unclearReply(assistantName: string, text: string): { reply: string; int
   const choices = suggestions.map((item) => ROUTE_ACTION[item.route]).filter((item): item is [string, string] => item !== null);
   const seen = new Set<string>();
   const unique = choices.filter(([id]) => (seen.has(id) ? false : (seen.add(id), true)));
+  if (isOffTopic(text)) {
+    const body = offTopicLine(assistantName, text.length);
+    return { reply: body, interactive: { type: "button", body: clipText(body, 1024), buttons: [{ id: "menu.find", title: "Find a business" }, { id: "menu.review", title: "Rate or review" }, { id: "btn.menu", title: "Main menu" }] } };
+  }
   const body = unique.length ? `${unclearLine(assistantName)}\n\nDid you mean one of these?` : unclearLine(assistantName);
   // Ask Wisdom is always on offer, so a message the rules missed still has somewhere to go.
   const buttonItems: [string, string][] = [...unique.filter(([id]) => id !== "menu.ask").slice(0, 1), ["menu.ask", "Ask Wisdom"], ["btn.menu", "Main menu"]];

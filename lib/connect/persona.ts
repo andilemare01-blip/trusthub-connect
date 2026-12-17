@@ -38,10 +38,40 @@ export function unclearLine(name: string): string {
 
 const JOKES = [
   "Why did the plumber bring a ladder? He heard the job was over his head.",
-  "What do you call a tomato that's sulking? A ketchup-tomato, I'm told. Honestly, I'm still working on it.",
   "I asked a shop for a discount. They said they'd think about it. I'm still waiting for the thinking to finish.",
   "Why did the phone go to school? To improve its contacts.",
+  "A kombi driver, a mechanic and a hairdresser walk into a shop. Only the hairdresser was on time, because she'd booked it.",
+  "My friend said he'd fix my fridge \"just now\". That was in March. In Zimbabwe, \"just now\" is a mood, not a time.",
+  "Why don't electricians ever get lost? They always follow the current.",
+  "I tried to bargain at the market. The lady said \"last price\" four times. Each one was a different price.",
+  "Why did the mechanic sleep under the car? He wanted to wake up oily in the morning.",
+  "The landlord said the cottage has a view. He meant the neighbour's wall. It's a very nice wall, to be fair.",
+  "Why did the baker go to therapy? Too many things were kneading him.",
+  "ZESA and I have the same relationship status: it's complicated, and it leaves without saying goodbye.",
+  "What did the tailor say to the trousers? \"I've got you covered, but you're on thin ice with that hem.\"",
 ];
+
+/**
+ * Things TrustHub doesn't do (maths, sport, celebrities, homework, coding, politics, health), so the
+ * reply says so kindly instead of "I'm not sure what you mean".
+ */
+export function isOffTopic(text: string): boolean {
+  const message = text.trim().toLocaleLowerCase();
+  if (message.length < 4 || message.length > 400) return false;
+  return /\d+\s*(?:[x×*+/^-]|times|plus|minus|divided by|multiplied by)\s*\d+/.test(message)
+    || /\b(?:calculate|solve|equation|algebra|homework|assignment|essay|exam (?:answers?|questions?)|translate|lyrics|song|movie|film|series|netflix|actor|actress|singer|celebrity|football|soccer|champions league|premier league|world cup|afcon|who won|score(?:d)?|match result|cricket|rugby|python|javascript|coding|programming|write (?:me )?(?:a )?(?:code|program|poem|story)|president|election|politic\w*|parliament|religion|bible verse|recipe|cook(?:ing)?|symptoms?|headache|medicine|pregnan\w*|girlfriend|boyfriend|crush|dating|horoscope|zodiac|capital of|population of|history of|meaning of life)\b/.test(message);
+}
+
+const OFF_TOPIC_LINES = [
+  "Ha, that's outside my lane, I'm afraid. I'm TrustHub's assistant, and my whole job is helping you find people and businesses you can trust.",
+  "I'd love to help with that, but it's not something TrustHub deals with. My brain is full of plumbers, salons and scam numbers, sadly not that.",
+  "That one's above my pay grade (and I don't get paid). TrustHub sticks to local businesses, services and staying safe.",
+];
+
+/** The reply to a question TrustHub doesn't deal with: say so, then what it can do. */
+export function offTopicLine(name: string, index = 0): string {
+  return `${OFF_TOPIC_LINES[index % OFF_TOPIC_LINES.length]}\n\nHere's what ${name} can do for you:\n• Find a trusted business or service (*plumber in Avondale*)\n• Read or write a review\n• Check a number for scams\n• Buy, sell, find work or a place to rent`;
+}
 
 /** A light reply for a request to be entertained: a joke, then back to work. */
 export function humourLine(name: string, index = 0): string {

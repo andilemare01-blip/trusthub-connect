@@ -94,11 +94,11 @@ function ruledMoment(text: string): VoiceMoment | null {
   if (/^(?:thanks|thank you|thank u|thx|ty|tnx|appreciated?|much appreciated|you(?:'re| are) (?:the best|amazing|a star)|you helped|that (?:was|is) (?:useful|helpful|great)|ndatenda|maita basa|siyabonga)\b/.test(text)) return "thanks";
   if (/^(?:bye|goodbye|see you|see ya|later|ciao|cheers|talk later|that'?s all|i'?m done|good ?night)\b[\s!.]*$/.test(text)) return "goodbye";
   if (/\b(?:joke|make me laugh|something funny|be funny|cheer me up)\b/.test(text)) return "light_joke";
-  if (/^(?:(?:hi|hey|hello|hie)[\s,!]+)?(?:how are you|how are u|how r u|how'?s it going|how is it going|what'?s up|whats up|how was your day|how is your day|how'?s your day|are you (?:ok|okay|well|good)|wassup|sup|how have you been|you good)\b(?:[\s,]+(?:anyway|today|doing|now|though|then|my friend|friend|bro|sis|man|wisdom|tanaka|lizzie|sarah|james|grace|emily|michael|matthew|daniel))*[\s!?.]*$/.test(text)) return "smalltalk_weather";
+  if (/^(?:(?:hi|hey|hello|hie)[\s,!]+)?(?:how are you|how are u|how r u|how'?s it going|how is it going|what'?s up|whats up|how was your day|how is your day|how'?s your day|are you (?:ok|okay|well|good)|wassup|sup|how have you been|you good|makadii|makadini|wakadii|wakadini|unjani|linjani|how far)\b(?:[\s,]+(?:anyway|today|doing|now|though|then|my friend|friend|bro|sis|man|wisdom|tanaka|lizzie|sarah|james|grace|emily|michael|matthew|daniel))*[\s!?.]*$/.test(text)) return "smalltalk_weather";
   if (/^(?:who are you|who am i (?:talking|chatting) to|are you (?:a )?(?:bot|robot|human|real|real person|ai)|is this (?:a )?(?:bot|robot|human|real person)|what are you|what'?s your name|what is your name)\b[\s!?.]*$/.test(text)) return "who_are_you";
   if (/^(?:what can you (?:do|help (?:me )?with)|what do you do|how does this work|how do you work|what can i ask(?: you)?|help)\b[\s!?.]*$/.test(text)) return "capability";
   if (/\b(?:you (?:don'?t|do not|didn'?t) (?:understand|get it|get me)|that'?s not what i (?:meant|asked)|not what i (?:meant|asked)|you got it wrong|wrong answer|i meant something else)\b/.test(text)) return "misunderstanding";
-  if (/\b(?:useless|frustrat|annoying|not helping|this is (?:stupid|rubbish|hard|bad)|taking forever|waste of time|so slow)\b/.test(text)) return "frustration";
+  if (/\b(?:useless|frustrat|annoying|not helping|this is (?:stupid|rubbish|hard|bad)|taking forever|taking (?:so |too )?long|so long to (?:reply|answer|respond)|waste of time|so slow|too slow|you(?:'re| are) slow)\b/.test(text)) return "frustration";
   if (/^(?:it(?:'s| is) sorted|problem solved|sorted|i found (?:someone|one|it)|it worked|got it sorted)\b/.test(text)) return "solved";
   return null;
 }

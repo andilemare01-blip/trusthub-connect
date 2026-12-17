@@ -534,10 +534,10 @@ export class ConnectJourneys {
       if (!context.identityId) return this.requireIdentity(state);
       const comment = chose(text, "btn.skip", "skip", "no", "none", "nothing") ? "" : text.slice(0, 1000);
       const businessId = String(data.businessId);
-      const lastReview = await this.store.lastReview(context.identityId, businessId);
+      const lastReview = data.submitted === true ? null : await this.store.lastReview(context.identityId, businessId);
       const earnsCredit = !lastReview || this.now().getTime() - new Date(lastReview.createdAt).getTime() >= REVIEW_CREDIT_WINDOW_DAYS * 86_400_000;
       const saved = await this.store.saveReview({
-        businessId, identityId: context.identityId, rating: Number(data.rating), text: comment,
+        businessId, submittedBusiness: data.submitted === true, identityId: context.identityId, rating: Number(data.rating), text: comment,
         verifiedVisit: data.verified === true, cardCode: typeof data.cardCode === "string" ? data.cardCode : null,
         sourceMessageId: context.providerMessageId ?? `local:${businessId}:${this.now().getTime()}`,
       });
@@ -611,12 +611,14 @@ export class ConnectJourneys {
     let name = text;
     for (const value of [place.area, place.city]) if (value) name = name.replace(new RegExp(`\\s*(?:,|\\bin\\b|\\bat\\b)?\\s*${value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "ig"), " ");
     name = name.replace(/\s+/g, " ").replace(/[,.\s]+$/, "").trim();
+    // "a salon called Mitchel Hairdressing" is Mitchel Hairdressing.
+    name = name.replace(/^(?:(?:a|an|the|this|that|my)\s+)?(?:[\p{L}'-]+\s+){0,3}?(?:called|named|known as)\s+/iu, "").trim();
     if (name.length < 2) return { reply: "What's the business called?", state: { flow: "review", step: "which", data: {} }, action: "clarify" };
     const found = await this.store.searchDirectory(name, place.city, 5, true);
     await this.store.logSearch({ identityId: context.identityId, journey: "review", category: null, city: place.city, area: place.area, queryText: clip(name, 200), resultCount: found.length, sourceMessageId: context.providerMessageId ? `${context.providerMessageId}:review` : null }).catch(() => undefined);
     if (!found.length) {
       const body = `I couldn't find *${clip(name, 60)}*${place.city ? ` in ${place.city}` : ""} on TrustHub. Want to add it, so you and others can review it?`;
-      return { reply: body, interactive: buttons(body, [["btn.add_it", "Add it"], ["btn.retry", "Try another name"], ["btn.menu", "Main menu"]]), state: { flow: "add_business", step: "offer", data: { name: clip(name, 80), city: place.city, area: place.area } }, action: "clarify" };
+      return { reply: body, interactive: buttons(body, [["btn.add_it", "Add it"], ["btn.retry", "Try another name"], ["btn.menu", "Main menu"]]), state: { flow: "add_business", step: "offer", data: { name: clip(name, 80), city: place.city, area: place.area, forReview: true } }, action: "clarify" };
     }
     if (found.length === 1) {
       const business = found[0];
@@ -663,6 +665,9 @@ export class ConnectJourneys {
       case "phone": {
         const skipped = chose(text, "btn.skip", "skip", "no", "don't know", "dont know", "none");
         const phone = skipped ? null : parseCheckedPhone(text);
+        // An address typed here ("Avondale, Harare") is kept as the place, then the number is asked again.
+        const typedPlace = !skipped && !phone ? parsePlace(text) : null;
+        if (typedPlace?.city && text.trim().split(/\s+/).length <= 5) return next("phone", `Got it, ${[typedPlace.area, typedPlace.city].filter(Boolean).join(", ")}. And their phone number? Tap Skip if you don't know it.`, { city: typedPlace.city, area: typedPlace.area ?? (data.area as string | null) ?? null }, buttons(`Got it, ${[typedPlace.area, typedPlace.city].filter(Boolean).join(", ")}. And their phone number? Tap Skip if you don't know it.`, [["btn.skip", "Skip"]]));
         if (!skipped && !phone) return next("phone", "That doesn't look like a phone number. Send it like *0771 234 567*, or tap Skip.", {}, buttons("That doesn't look like a phone number. Send it like 0771 234 567, or tap Skip.", [["btn.skip", "Skip"]]));
         const withPhone = { ...data, phone };
         const duplicates = (await this.store.searchDirectory(String(data.name), typeof data.city === "string" ? data.city : null, 3))
@@ -698,6 +703,16 @@ export class ConnectJourneys {
           sourceMessageId: context.providerMessageId ?? `local:business:${this.now().getTime()}`,
         });
         const credit = await this.store.addCredits(context.identityId, 1, "add_business", saved.id);
+        // They came to write a review: added is only half the job, so the review comes next.
+        if (data.forReview === true) {
+          const body = `Added ✅ *${data.name}* will show in searches after a quick check (+1 credit, you now have ${credit.balance}).\n\nNow, the important bit: how was *${data.name}*?`;
+          return {
+            reply: `${body}\n\nReply 1 to 5 (5 is excellent).`,
+            interactive: list(body, "Tap to rate", "Your rating", RATING_ROWS),
+            state: { flow: "review", step: "rating", data: { businessId: saved.id, businessName: String(data.name), submitted: true, verified: false, cardCode: null, previousRating: null } },
+            action: "clarify",
+          };
+        }
         const reply = `Thanks! *${data.name}* is waiting for a quick check before it appears in searches.\n\n+1 credit · you now have ${credit.balance}`;
         return { reply, interactive: buttons(reply, [["menu.add_business", "Add another"], ["btn.menu", "Main menu"]]), state: null, action: "answer" };
       }
@@ -1081,6 +1096,8 @@ export class ConnectJourneys {
     }
     const checked = parseCheckedPhone(text);
     if (!checked && state.step === "result") return { reply: "", state: null, action: "answer", pass: true };
+    // "actually I want a plumber in Avondale": a real sentence with no number is a new request, not a bad number.
+    if (!checked && text.trim().split(/\s+/).length >= 3 && !/\d{3}/.test(text)) return { reply: "", state: null, action: "answer", pass: true };
     if (!checked) return { reply: "That doesn't look like a phone number. Send it like *0771 234 567*.", state: { flow: "scam", step: "number", data: {} }, action: "clarify" };
     return await this.scamResult(checked);
   }
@@ -1099,7 +1116,7 @@ export class ConnectJourneys {
       ].join("\n");
       options = [["btn.report", "Report it too"], ["btn.check_another", "Check another"], ["btn.menu", "Main menu"]];
     } else {
-      reply = [`*No reports found* for ${masked}.`, "That doesn't prove it's safe. It just means nobody has reported it yet.", "", "Never send a deposit to someone you haven't met."].join("\n");
+      reply = [`*No reports found* for ${masked}.`, "That doesn't prove it's safe. It just means nobody has reported it yet.", "", "Never send a deposit to someone you haven't met. Not even if they call you \"my dear\" and promise delivery \"just now\" 😉"].join("\n");
       options = [["btn.report", "Report this number"], ["btn.check_another", "Check another"], ["btn.menu", "Main menu"]];
     }
     return { reply, interactive: buttons(reply, options), state: { flow: "scam", step: "result", data: { phone } }, action: "answer" };

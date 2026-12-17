@@ -214,7 +214,7 @@ export class SupabaseConnectStore implements ConnectStore {
   async saveReview(review: NewReview): Promise<{ id: string; status: "published" | "pending" }> {
     const status = review.verifiedVisit ? "published" : "pending";
     const inserted = await this.db.from("trusthub_connect_reviews").insert({
-      directory_business_id: review.businessId, whatsapp_identity_id: identity(review.identityId), rating: review.rating,
+      ...(review.submittedBusiness ? { business_id: review.businessId } : { directory_business_id: review.businessId }), whatsapp_identity_id: identity(review.identityId), rating: review.rating,
       review_text: review.text, is_anonymous: false, source_channel: "whatsapp", status, verified_visit: review.verifiedVisit,
       card_code: review.cardCode, source_message_id: review.sourceMessageId,
     }).select("id,status").single();

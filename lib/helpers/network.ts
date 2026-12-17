@@ -65,14 +65,42 @@ const digits = (phone: string) => phone.replace(/\D/g, "");
 const quote = (text: string | null, max = 200) => (text ? `“${text.length > max ? `${text.slice(0, max - 1)}…` : text}”` : "");
 const whereOf = (area: string | null | undefined, city: string) => (area && area.toLocaleLowerCase() !== city.toLocaleLowerCase() ? `${area}, ${city}` : city);
 const firstName = (name: string | null) => name?.trim().split(/\s+/)[0] ?? null;
+/** "a plumber", "an electrician", but "beauty services" with no article. */
+const aOrAn = (label: string) => (/s$/i.test(label) && !/(?:ss|us)$/i.test(label) ? label : `${/^[aeiou]/i.test(label) ? "an" : "a"} ${label}`);
+
+/** Words that describe a name rather than being one: "my business name" is not a business called My Business Name. */
+const NOT_A_NAME = /^(?:(?:my|the|our|a)\s+)?(?:(?:business|shop|salon|company|first|full|real|own)\s+)?name(?:\s+(?:is|will be|should be))?$|^(?:is|it|it is|same|the same|business|my business|my shop|my salon|whatever|anything|idk|i don'?t know|not sure)$/i;
+
+/** "My business name call it Mitchel hairdressing" or "it's called Rudo's Salon": the name inside a longer message. */
+export function nameInside(text: string): string | null {
+  const match = /\b(?:call(?:ed)? it|it'?s called|it is called|called|business name(?: is|:)?|shop name(?: is|:)?|salon name(?: is|:)?|name it|trading as|name(?: is|:))\s+([\p{L}][\p{L}'&. -]{1,40}?)(?=\s*(?:[,.!?;]|\band\b|\bbut\b|\bwhy\b|$))/iu.exec(text);
+  return match ? cleanName(match[1]) : null;
+}
 
 function cleanName(text: string): string | null {
-  const cleaned = text.trim().replace(/^(?:my name is|my names are|i am|i'm|im|call me|it's|its|name:?)\s+/i, "").replace(/[.!]+$/, "").trim();
+  const cleaned = text.trim()
+    .replace(/^(?:(?:my|our|the)\s+)?(?:business|shop|salon|company)\s+name\s+(?:is\s+|will be\s+|:\s*)?(?:call(?:ed)?\s+it\s+)?/i, "")
+    .replace(/^(?:my name is|my names are|i am|i'm|im|call me|call it|it's called|it is called|called|it's|its|name:?)\s+/i, "")
+    .replace(/[.!?]+$/, "").trim();
   const words = cleaned.split(/\s+/);
-  if (!cleaned || words.length > 3 || cleaned.length > 40) return null;
-  if (!words.every((word) => /^[\p{L}][\p{L}'-]{0,19}$/u.test(word))) return null;
-  if (/^(?:hi|hello|yes|no|ok|okay|menu|skip|cancel)$/i.test(words[0])) return null;
+  if (!cleaned || words.length > 4 || cleaned.length > 40) return null;
+  if (NOT_A_NAME.test(cleaned)) return null;
+  if (!words.every((word) => /^[\p{L}][\p{L}'&.-]{0,19}$/u.test(word))) return null;
+  if (/^(?:hi|hello|yes|no|ok|okay|menu|skip|cancel|why|what|how|where|when)$/i.test(words[0])) return null;
   return words.map((word) => word.charAt(0).toLocaleUpperCase() + word.slice(1).toLocaleLowerCase()).join(" ");
+}
+
+/** "why didn't you ask for my number?": people want to know how customers will reach them. */
+const ASKS_ABOUT_NUMBER = /\b(?:my (?:phone )?number|phone number|contact(?: details| number)?|cell ?number|whatsapp number)\b/i;
+const NUMBER_ANSWER = "About your number: I already have it, because you're messaging me on WhatsApp 🙂 It stays private. A customer only gets it after they pick you for their job, so no random calls at midnight.";
+
+/** "Chiredzi CBD" or "in Chiredzi in the CBD": the part that isn't the town is the area. */
+function leftoverArea(text: string, city: string): string | null {
+  const rest = text.replace(new RegExp(city.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "ig"), " ")
+    .replace(/\b(?:in|at|the|near|around|of|i work|i'?m|we|work|based|area|areas|town|city|centre|center|mainly|only)\b/gi, " ")
+    .replace(/[,.!]/g, " ").replace(/\s+/g, " ").trim();
+  if (!rest || rest.split(" ").length > 3 || !/^[\p{L}][\p{L}' -]*$/u.test(rest)) return null;
+  return /^cbd$/i.test(rest) ? "CBD" : rest.split(" ").map((word) => word.charAt(0).toLocaleUpperCase() + word.slice(1)).join(" ");
 }
 
 /** Higher is better: works in the area, answers alerts, rated well, has done jobs, not just alerted. */
@@ -177,6 +205,9 @@ export class HelpersNetwork {
     if (state.step === "confirm") {
       if (text === "need:send" || YES.test(text)) return await this.sendNeed(data, context);
       if (text === "need:edit" || EDIT.test(text)) return { reply: "No problem. Tell me again what you need and where.", state: { flow: "need", step: "describe", data: {} }, action: "clarify" };
+      // "today" or "it's urgent" at this step changes when, instead of being ignored.
+      const when = urgencyOf(text);
+      if (when !== "flexible" && text.trim().split(/\s+/).length <= 6) return await this.needConfirmFor({ ...data, urgency: when });
       return { reply: "Tap *Send it* to alert helpers, or *Change* to fix the details.", interactive: buttons("Tap *Send it* to alert helpers, or *Change* to fix the details.", [["need:send", "📣 Send it"], ["need:edit", "Change"], ["btn.menu", "Cancel"]]), state, action: "clarify" };
     }
     return this.beginNeed();
@@ -443,10 +474,18 @@ export class HelpersNetwork {
       const service = resolveService(text);
       const place = placeOf(text);
       const areas = areasOf(text);
+      const named = nameInside(text);
+      if (named) data.name = named;
+      const aside = ASKS_ABOUT_NUMBER.test(text) ? `${NUMBER_ANSWER}\n\n` : "";
       if (!service && !data.serviceId) {
         const tries = Number(data.tries ?? 0) + 1;
-        if (tries >= 3) return { reply: "I couldn't match that to a service yet. Type MENU to start again, or try a single word like *plumber*, *electrician* or *hairdresser*.", state: null, action: "clarify" };
-        return { reply: "What service do you offer? For example: plumbing, electrical, mechanic, building, cleaning, tutoring, hair or nails.", state: { flow: "helper", step: "describe", data: { ...data, tries } }, action: "clarify" };
+        if (tries >= 3) return { reply: `${aside}I couldn't match that to a service yet. Try a single word like *plumber*, *electrician* or *hairdresser*, or type MENU to start again.`, state: null, action: "clarify" };
+        const lead = named ? `Lovely, *${named}* it is. ` : "";
+        return { reply: `${aside}${lead}What service do you offer? For example: plumbing, electrical, mechanic, building, cleaning, tutoring, hair or nails.`, state: { flow: "helper", step: "describe", data: { ...data, tries } }, action: "clarify" };
+      }
+      if (aside) {
+        const next = await this.helperStep({ ...data, serviceId: service?.id ?? data.serviceId ?? null, serviceLabel: service?.label ?? data.serviceLabel ?? null, city: place.city ?? data.city ?? null, areas: areas.join("|") || (place.area ?? null) || (data.areas as string | null) || null, intro: (data.intro as string | null) ?? text.slice(0, 300) }, context);
+        return { ...next, reply: `${aside}${next.reply}`, interactive: next.interactive ? { ...next.interactive, body: `${aside}${next.interactive.body}`.slice(0, 1024) } : undefined };
       }
       return await this.helperStep({ ...data, serviceId: service?.id ?? data.serviceId ?? null, serviceLabel: service?.label ?? data.serviceLabel ?? null, city: place.city ?? data.city ?? null, areas: areas.join("|") || (place.area ?? null) || (data.areas as string | null) || null, intro: (data.intro as string | null) ?? text.slice(0, 300) }, context);
     }
@@ -454,16 +493,50 @@ export class HelpersNetwork {
       const place = placeOf(` in ${text} `);
       if (!place.city) return { reply: "Which town do you work in? For example: *Harare*, or *Avondale and Borrowdale, Harare*.", state, action: "clarify" };
       const areas = areasOf(text);
-      return await this.helperStep({ ...data, city: place.city, areas: areas.join("|") || place.area || (data.areas as string | null) || null }, context);
+      const area = areas.join("|") || place.area || leftoverArea(text, place.city) || (data.areas as string | null) || null;
+      return await this.helperStep({ ...data, city: place.city, areas: area }, context);
     }
     if (state.step === "name") {
-      const name = cleanName(text);
-      if (!name) return { reply: "What name should customers see? Just your first name, or your business name.", state, action: "clarify" };
+      const name = nameInside(text) ?? cleanName(text);
+      if (!name) {
+        const aside = ASKS_ABOUT_NUMBER.test(text) ? `${NUMBER_ANSWER}\n\n` : "";
+        return { reply: `${aside}Sure! Just type the name itself. For example: *Mitchell Hairdressing*, or simply *Mitchell*.`, state, action: "clarify" };
+      }
       return await this.helperStep({ ...data, name }, context);
+    }
+    if (state.step === "edit") {
+      // They typed the new name straight away ("call it Mitchel Hairdressing").
+      const typedName = nameInside(text);
+      if (typedName) {
+        const next = await this.helperStep({ ...data, name: typedName }, context);
+        const aside = ASKS_ABOUT_NUMBER.test(text) ? `${NUMBER_ANSWER}\n\n` : "";
+        return aside ? { ...next, reply: `${aside}${next.reply}`, interactive: next.interactive ? { ...next.interactive, body: `${aside}${next.interactive.body}`.slice(0, 1024) } : undefined } : next;
+      }
+      if (text === "helper:edit:what" || /\b(?:what|service|job|work|trade)\b/i.test(text)) return { reply: "What service do you offer? For example: *hairdresser*, *plumber* or *mechanic*.", state: { flow: "helper", step: "describe", data: { ...data, serviceId: null, serviceLabel: null } }, action: "clarify" };
+      if (text === "helper:edit:where" || /\b(?:where|town|area|place|location)\b/i.test(text)) return { reply: "Where do you work? The town, and the areas if you like. For example: *CBD, Chiredzi*", state: { flow: "helper", step: "place", data }, action: "clarify" };
+      if (text === "helper:edit:name" || /\bname\b/i.test(text)) return { reply: "What name should customers see? For example: *Mitchell Hairdressing*.", state: { flow: "helper", step: "name", data }, action: "clarify" };
+      // They typed the fix straight away ("Harare", "barber").
+      const service = resolveService(text);
+      const place = placeOf(` in ${text} `);
+      if (service || place.city) return await this.helperStep({ ...data, ...(service ? { serviceId: service.id, serviceLabel: service.label } : {}), ...(place.city ? { city: place.city, areas: areasOf(text).join("|") || place.area || leftoverArea(text, place.city) || null } : {}) }, context);
+      const name = cleanName(text);
+      if (name) return await this.helperStep({ ...data, name }, context);
+      const body = "What would you like to change?";
+      return { reply: body, interactive: buttons(body, [["helper:edit:what", "What I do"], ["helper:edit:where", "Where I work"], ["helper:edit:name", "My name"]]), state, action: "clarify" };
     }
     if (state.step === "confirm") {
       if (text === "helper:save" || YES.test(text)) return await this.saveHelper(data, context);
-      if (text === "helper:edit" || EDIT.test(text)) return { reply: "No problem. Tell me again what you do and where.", state: { flow: "helper", step: "describe", data: {} }, action: "clarify" };
+      if (text === "helper:edit" || EDIT.test(text)) {
+        const body = "No problem. What would you like to change?";
+        return { reply: body, interactive: buttons(body, [["helper:edit:what", "What I do"], ["helper:edit:where", "Where I work"], ["helper:edit:name", "My name"]]), state: { ...state, step: "edit" }, action: "clarify" };
+      }
+      // Some people type the change instead of tapping ("call it Mitchel Hairdressing").
+      const named = nameInside(text);
+      if (named) return await this.helperStep({ ...data, name: named }, context);
+      if (ASKS_ABOUT_NUMBER.test(text)) {
+        const body = `${NUMBER_ANSWER}\n\nTap *Join* to start getting job alerts, or *Change* to fix the details.`;
+        return { reply: body, interactive: buttons(body, [["helper:save", "✅ Join"], ["helper:edit", "Change"], ["btn.menu", "Cancel"]]), state, action: "clarify" };
+      }
       const body = "Tap *Join* to start getting job alerts, or *Change* to fix the details.";
       return { reply: body, interactive: buttons(body, [["helper:save", "✅ Join"], ["helper:edit", "Change"], ["btn.menu", "Cancel"]]), state, action: "clarify" };
     }
@@ -472,13 +545,15 @@ export class HelpersNetwork {
 
   /** Asks for whatever is still missing, then shows the summary to confirm. */
   private async helperStep(data: Record<string, Scalar>, context: HelpersContext): Promise<HelpersReply> {
+    // A person is a hairdresser; a hair salon is a place. The id that matches jobs stays the same.
+    if (data.serviceLabel === "hair salon") data = { ...data, serviceLabel: "hairdresser" };
     if (!data.serviceId) return { reply: "What service do you offer? For example: plumbing, electrical, mechanic, building, cleaning, tutoring, hair or nails.", state: { flow: "helper", step: "describe", data }, action: "start_journey" };
-    if (!data.city) return { reply: `Nice, a ${data.serviceLabel}! Which town do you work in, and which areas? For example: *Avondale and Borrowdale, Harare*`, state: { flow: "helper", step: "place", data }, action: "start_journey" };
+    if (!data.city) return { reply: `Nice, ${aOrAn(String(data.serviceLabel))}! Which town do you work in, and which areas? For example: *Avondale and Borrowdale, Harare*`, state: { flow: "helper", step: "place", data }, action: "start_journey" };
     const known = (data.name as string | null) ?? context.profileName ?? (context.identityId ? (await this.store.person(context.identityId).catch(() => null))?.name : null) ?? null;
     if (!known) return { reply: "What name should customers see when you offer to help? Your first name or business name.", state: { flow: "helper", step: "name", data }, action: "start_journey" };
     const areas = typeof data.areas === "string" && data.areas ? data.areas.split("|") : [];
     const where = areas.length ? `${areas.join(", ")}, ${data.city}` : String(data.city);
-    const body = `🙋 *${cap(String(data.serviceLabel))}* in *${where}*\nName customers see: *${known}*\n\nWhen someone nearby needs a ${data.serviceLabel}, I'll send you the job here. You choose which jobs to take, and it's free.`;
+    const body = `🙋 *${cap(String(data.serviceLabel))}* in *${where}*\nName customers see: *${known}*\n\nWhen someone nearby needs ${aOrAn(String(data.serviceLabel))}, I'll send you the job here. You choose which jobs to take, and it's free.`;
     return { reply: body, interactive: buttons(body, [["helper:save", "✅ Join"], ["helper:edit", "Change"], ["btn.menu", "Cancel"]]), state: { flow: "helper", step: "confirm", data: { ...data, name: known } }, action: "start_journey" };
   }
 
@@ -487,7 +562,7 @@ export class HelpersNetwork {
     const areas = typeof data.areas === "string" && data.areas ? data.areas.split("|") : [];
     const { helper, created } = await this.store.saveHelper({ identityId: context.identityId, displayName: (data.name as string | null) ?? null, serviceId: String(data.serviceId), serviceLabel: String(data.serviceLabel), city: String(data.city), areas, intro: (data.intro as string | null) ?? null, sourceMessageId: context.providerMessageId });
     const where = areas.length ? `${areas.join(", ")}, ${helper.city}` : helper.city;
-    const lines = [`${created ? "You're in" : "Updated"}, ${firstName(helper.displayName) ?? "friend"}! 🎉 You're a TrustHub ${helper.serviceLabel} for ${where}.`, "", "• Answer job alerts fast: quick helpers get chosen more", "• Good ratings move you up the list", "• Reply *STOP JOBS* to pause, *MY JOBS* to see your profile"];
+    const lines = [`${created ? "You're in" : "Updated"}, ${firstName(helper.displayName) ?? "friend"}! 🎉 I'll send you *${helper.serviceLabel}* jobs in ${where}. Now we wait for the phone to buzz.`, "", "• Answer job alerts fast: quick helpers get chosen more", "• Good ratings move you up the list", "• Reply *STOP JOBS* to pause, *MY JOBS* to see your profile"];
     let extra = "";
     const acceptNeed = typeof data.acceptNeed === "string" ? data.acceptNeed : null;
     if (acceptNeed) {

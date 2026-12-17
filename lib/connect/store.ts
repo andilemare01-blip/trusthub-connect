@@ -53,6 +53,8 @@ export function reviewMatches(item: { business: DirectoryBusiness; text: string 
 
 export interface NewReview {
   businessId: string;
+  /** The business is one the reviewer just added, still waiting for its check: businessId is that submission. */
+  submittedBusiness?: boolean;
   identityId: string;
   rating: number;
   text: string;

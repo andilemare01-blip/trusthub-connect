@@ -30,7 +30,7 @@ export function resolveService(text: string): ServiceMatch | null {
     const usable = intent.options.filter((option) => helperService(option));
     if (usable.length === 1) return helperService(usable[0]);
     // "mechanic, car won't start" also sounds like roadside help; the trade the person named wins.
-    const padded = ` ${normalizeServiceText(text)} `;
+    const padded = ` ${SERVICE_TAXONOMY.correctTypos(normalizeServiceText(text))} `;
     const named = usable.filter((option) => SERVICE_TAXONOMY.searchTerms(option).some((term) => padded.includes(` ${term} `)));
     return named.length === 1 ? helperService(named[0]) : null;
   }

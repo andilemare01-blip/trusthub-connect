@@ -239,10 +239,13 @@ export type QueueKind = "reviews" | "listings" | "businesses" | "scams";
 /** Items waiting for a person to check them, newest first. Phone numbers are masked except listing contacts the poster chose to share. */
 export async function readQueue(db: ConnectDbClient, kind: QueueKind) {
   if (kind === "reviews") {
-    const found = rows(await db.from("trusthub_connect_reviews").select("id,directory_business_id,rating,review_text,verified_visit,card_code,status,created_at").in("status", ["pending", "published"]).order("created_at", { ascending: false }).limit(100), "Read reviews");
+    const found = rows(await db.from("trusthub_connect_reviews").select("id,directory_business_id,business_id,rating,review_text,verified_visit,card_code,status,created_at").in("status", ["pending", "published"]).order("created_at", { ascending: false }).limit(100), "Read reviews");
     const ids = [...new Set(found.map((row) => row.directory_business_id).filter(Boolean).map(String))];
     const names = ids.length ? new Map(rows(await db.from("businesses").select("id,name,city").in("id", ids).limit(200), "Read reviewed businesses").map((row) => [String(row.id), `${row.name}${row.city ? `, ${row.city}` : ""}`])) : new Map<string, string>();
-    return found.map((row) => ({ id: String(row.id), title: names.get(String(row.directory_business_id)) ?? "Unknown business", detail: `${row.rating} of 5${row.review_text ? ` · "${String(row.review_text).slice(0, 200)}"` : ""}`, tags: [row.verified_visit ? "Verified visit" : "", row.card_code ? String(row.card_code) : ""].filter(Boolean), status: String(row.status), createdAt: String(row.created_at) }));
+    // Reviews of a business the reviewer just added point at that submission until it is checked.
+    const submittedIds = [...new Set(found.map((row) => row.business_id).filter(Boolean).map(String))];
+    const submitted = submittedIds.length ? new Map(rows(await db.from("trusthub_connect_businesses").select("id,name,city").in("id", submittedIds).limit(200), "Read newly added businesses").map((row) => [String(row.id), `${row.name}${row.city ? `, ${row.city}` : ""}`])) : new Map<string, string>();
+    return found.map((row) => ({ id: String(row.id), title: names.get(String(row.directory_business_id)) ?? submitted.get(String(row.business_id)) ?? "Unknown business", detail: `${row.rating} of 5${row.review_text ? ` · "${String(row.review_text).slice(0, 200)}"` : ""}`, tags: [row.verified_visit ? "Verified visit" : "", row.card_code ? String(row.card_code) : "", row.business_id ? "New business, not checked" : ""].filter(Boolean), status: String(row.status), createdAt: String(row.created_at) }));
   }
   if (kind === "listings") {
     const found = rows(await db.from("trusthub_connect_listings").select("id,title,intent,category,price_text,city,area,status,created_at,source_channel").eq("status", "pending").order("created_at", { ascending: false }).limit(100), "Read listings");

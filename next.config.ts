@@ -12,6 +12,8 @@ const nextConfig: NextConfig = {
     // James's nightly test talks to the real conversation engine, which reads the same library.
     "/api/cron/chief-of-staff": ["./docs/TRUSTHUB_WISDOM_CONVERSATION_LIBRARY.md"],
     "/api/admin/command-centre": ["./docs/TRUSTHUB_WISDOM_CONVERSATION_LIBRARY.md"],
+    // Open business datasets Benita imports (Overture Maps, CDLA-Permissive-2.0).
+    "/api/cron/benita-import": ["./data/benita/*.json.gz"],
   },
 };
 

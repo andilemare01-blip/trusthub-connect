@@ -5,6 +5,7 @@ import type { CoordinatorAction, IncomingTurn, OutcomeConfirmation, RuntimeConve
 import type { RuntimeConversationRepository } from "./repository";
 import { createAnswerGenerator } from "../answer-resolution/response-generator.ts";
 import type { AnswerGenerator } from "@/types/answer";
+const FRONT_DESK = "Wisdom";
 import { ASSISTANT_NAMES, assignAssistantName, isAssistantName, isGreeting, loadWisdomLibrary, type WisdomLibrary } from "./wisdom-library.ts";
 import { firstNameOf, momentOf, voiceLine } from "../connect/voice.ts";
 import { handoverLine } from "../connect/persona.ts";
@@ -302,18 +303,11 @@ export class ConversationCoordinator {
     // within a visit the name never changes.
     const nameBase = identityId ? `identity:${identityId}` : turn.conversationId;
     const idleHours = conversation.messages.length ? (Date.parse(at) - Date.parse(conversation.updatedAt)) / 3_600_000 : 0;
-    let handoverFrom: string | null = null;
-    if (identityId) {
-      // A person meets a different teammate each part of the day (morning, afternoon, evening); the new one says hello
-      // and that they are taking over, the way a real team would.
-      const shift = shiftNames(nameBase, at);
-      if (!conversation.messages.length) handoverFrom = shift.previous;
-      else if (isAssistantName(conversation.assistantName) && conversation.assistantName !== shift.current && idleHours >= 1) handoverFrom = conversation.assistantName;
-      if (!conversation.messages.length || !isAssistantName(conversation.assistantName) || handoverFrom) conversation.assistantName = shift.current;
-      // Coming back to an open chat later in the day: the new teammate introduces themselves before answering.
-      if (handoverFrom && conversation.messages.length) HANDOVERS.set(conversation, handoverLine(shift.current, handoverFrom, new Date(at)));
-    } else if (!isAssistantName(conversation.assistantName)) conversation.assistantName = assignAssistantName(nameBase);
-    else if (idleHours >= 3) conversation.assistantName = rotateAssistantName(nameBase, at, conversation.assistantName);
+    // The front desk is always Wisdom, so every customer meets the same person. The other nine teammates each run
+    // a department and introduce themselves when the customer picks that part of the menu.
+    const handoverFrom: string | null = null;
+    conversation.assistantName = FRONT_DESK;
+    void nameBase; void idleHours;
     const priorState = conversation.state;
     const userMetadata = {
       ...(turn.media?.length ? { whatsappMedia: turn.media } : {}),

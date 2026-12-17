@@ -9,6 +9,9 @@ const nextConfig: NextConfig = {
     "/api/dev/whatsapp/send": ["./docs/TRUSTHUB_WISDOM_CONVERSATION_LIBRARY.md"],
     "/api/benita/ask": ["./docs/TRUSTHUB_WISDOM_CONVERSATION_LIBRARY.md"],
     "/api/business/benita": ["./docs/TRUSTHUB_WISDOM_CONVERSATION_LIBRARY.md"],
+    // James's nightly test talks to the real conversation engine, which reads the same library.
+    "/api/cron/chief-of-staff": ["./docs/TRUSTHUB_WISDOM_CONVERSATION_LIBRARY.md"],
+    "/api/admin/command-centre": ["./docs/TRUSTHUB_WISDOM_CONVERSATION_LIBRARY.md"],
   },
 };
 

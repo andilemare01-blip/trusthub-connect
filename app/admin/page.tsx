@@ -6,7 +6,7 @@ import { BusinessView } from "./business-view";
 import { QR_CARD_HEIGHT, QR_CARD_WIDTH, qrCardFileName, qrCardSvg } from "@/lib/connect/qr-card";
 
 type RangeKey = "today" | "7d" | "30d";
-type View = "founder" | "demand" | "business" | "benita" | "overview" | "people" | "agents" | "check" | "cards" | "health" | "try";
+type View = "command" | "founder" | "demand" | "business" | "benita" | "overview" | "people" | "agents" | "check" | "cards" | "health" | "try";
 type QueueKind = "reviews" | "listings" | "businesses" | "scams";
 
 interface Metrics {
@@ -137,7 +137,7 @@ function Login({ onSignedIn }: { onSignedIn: (session: StoredSession) => void })
 }
 
 function Console({ token, onSignOut }: { token: string; onSignOut: () => void }) {
-  const [view, setView] = useState<View>("founder");
+  const [view, setView] = useState<View>("command");
   const [range, setRange] = useState<RangeKey>("7d");
   const [metrics, setMetrics] = useState<Metrics | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -158,6 +158,7 @@ function Console({ token, onSignOut }: { token: string; onSignOut: () => void })
 
   const waiting = metrics ? metrics.toCheck.reviews + metrics.toCheck.listings + metrics.toCheck.businesses + metrics.toCheck.scamReports : 0;
   const nav: { key: View; label: string; badge?: number }[] = [
+    { key: "command", label: "Command centre" },
     { key: "founder", label: "Founder" },
     { key: "demand", label: "What's in demand" },
     { key: "business", label: "Business" },
@@ -186,6 +187,7 @@ function Console({ token, onSignOut }: { token: string; onSignOut: () => void })
       </aside>
       <main className={styles.main}>
         {error ? <p className={styles.error} role="alert">{error}</p> : null}
+        {view === "command" ? <CommandCentre api={api} /> : null}
         {view === "founder" ? <Founder api={api} /> : null}
         {view === "demand" ? <Demand api={api} /> : null}
         {view === "business" ? <BusinessView api={api} /> : null}
@@ -420,6 +422,115 @@ type Agent = { id: number; code: string; name: string; phone: string | null; act
 const when = (iso: string | null) => iso ? new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Harare" }) : "—";
 
 /** The founder's home: the numbers that say whether TrustHub Connect is growing, and what to do about it. */
+type TeamHealth = "green" | "amber" | "red" | "not_started";
+interface TeamDepartment { id: string; agent: string; emoji: string; title: string; job: string; watches: string[] }
+interface DepartmentStatusView { id: string; agent: string; emoji: string; title: string; health: TeamHealth; headline: string; issues: string[] }
+interface CommandCentreData {
+  report: { generatedAt: string; people: Record<string, number>; frontDesk: { aiModel: string | null; aiCalls24h: number; aiFailures24h: number }; quality: { at: string; result: { passed: number; failed: number; failures: { scenario: string; problem: string }[] } } | null };
+  assessment: { overall: TeamHealth; departments: DepartmentStatusView[]; recommendations: { priority: number; owner: string; text: string }[]; have: string[]; missing: string[] };
+  latestBriefing: { day: string; text: string; status: string; created_at: string } | null;
+  foundersSet: number;
+  team: TeamDepartment[];
+  chief: { agent: string; emoji: string; title: string; job: string };
+  env: { paidModel: boolean; briefingTemplate: boolean };
+}
+const HEALTH_COLOUR: Record<TeamHealth, string> = { green: "#067647", amber: "#b54708", red: "#b42318", not_started: "#667085" };
+const HEALTH_WORD: Record<TeamHealth, string> = { green: "Running well", amber: "Needs a look", red: "Needs you", not_started: "Not built yet" };
+
+/** The chief of staff's view: every department, its health, what to do next, and the latest briefing. */
+function CommandCentre({ api }: { api: Api }) {
+  const [data, setData] = useState<CommandCentreData | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [running, setRunning] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const load = useCallback(() => api<CommandCentreData>("/api/admin/command-centre").then((body) => { setData(body); setError(null); }).catch((failure) => setError(failure instanceof Error ? failure.message : "The command centre could not load.")), [api]);
+  useEffect(() => { void load(); const timer = setInterval(() => { void load(); }, 60_000); return () => clearInterval(timer); }, [load]);
+  async function runNow() {
+    setRunning(true); setNote(null);
+    try {
+      const result = await api<{ status: string; sent: number; waiting: number; quality: { passed: number; failed: number } }>("/api/admin/command-centre", { method: "POST" });
+      setNote(`Tests: ${result.quality.passed} passed, ${result.quality.failed} failed. ${result.sent ? `Briefing sent to WhatsApp.` : result.waiting ? "Briefing saved. WhatsApp only allows it after you message TrustHub, so send *brief* to the TrustHub number." : "Briefing saved."}`);
+      await load();
+    } catch (failure) { setNote(failure instanceof Error ? failure.message : "Benita couldn't run just now."); }
+    finally { setRunning(false); }
+  }
+  const people = data?.report.people ?? {};
+  const byId = new Map(data?.team.map((department) => [department.id, department]) ?? []);
+  const quality = data?.report.quality?.result;
+  return (
+    <>
+      <header className={styles.head}>
+        <div><h1>Command centre</h1><p className={styles.muted}>{data ? `${data.chief.emoji} ${data.chief.agent}, ${data.chief.title.toLowerCase()}: ${data.chief.job}` : "Loading the team…"}</p></div>
+        <button type="button" className={styles.pillOn} onClick={runNow} disabled={running}>{running ? "Benita is working…" : "Run tests & brief me now"}</button>
+      </header>
+      {error ? <p className={styles.error} role="alert">{error}</p> : null}
+      {note ? <p className={styles.muted} role="status" style={{ marginBottom: 12 }}>{note}</p> : null}
+      {data ? (
+        <>
+          <section className={styles.kpis}>
+            <Kpi label="Using it now" value={people.activeNow ?? 0} note="people in the last 15 minutes" />
+            <Kpi label="Active today" value={people.active24h ?? 0} note={`${people.active7d ?? 0} this week`} />
+            <Kpi label="People" value={people.total ?? 0} note={`${people.newToday ?? 0} new today · ${people.new7d ?? 0} this week`} />
+            <Kpi label="Messages" value={people.messages24h ?? 0} note={`last 24 hours · ${people.messages7d ?? 0} this week`} />
+            <Kpi label="Nightly tests" value={quality ? quality.passed : 0} note={quality ? `passed · ${quality.failed} failed` : "not run yet"} warn={!!quality?.failed} />
+            <Kpi label="AI replies" value={data.report.frontDesk.aiCalls24h ?? 0} note={`last 24 hours on ${data.env.paidModel ? "a paid" : "the free"} model · ${data.report.frontDesk.aiFailures24h ?? 0} failed`} warn={!data.env.paidModel && (data.report.frontDesk.aiCalls24h ?? 0) >= 40} />
+          </section>
+
+          <section className={styles.panel} style={{ marginBottom: 16 }}>
+            <h2>What to do next</h2>
+            {data.assessment.recommendations.length ? <ol style={{ margin: 0, paddingLeft: 20, lineHeight: 1.6 }}>{data.assessment.recommendations.map((item, index) => <li key={index}><b>{item.owner}:</b> {item.text.replace(/\*/g, "")}</li>)}</ol> : <p className={styles.muted}>Nothing urgent. The team is on it.</p>}
+          </section>
+
+          <h2 style={{ margin: "8px 0 12px" }}>The team</h2>
+          <div className={styles.row} style={{ flexWrap: "wrap" }}>
+            {data.assessment.departments.map((department) => {
+              const info = byId.get(department.id);
+              return (
+                <section key={department.id} className={styles.panel} style={{ flex: "1 1 280px", borderTop: `4px solid ${HEALTH_COLOUR[department.health]}` }}>
+                  <h2 style={{ marginBottom: 4 }}>{department.emoji} {department.agent} · {department.title}</h2>
+                  <p style={{ color: HEALTH_COLOUR[department.health], fontWeight: 600, margin: "0 0 6px" }}>{HEALTH_WORD[department.health]}</p>
+                  <p style={{ margin: "0 0 6px" }}>{department.headline}</p>
+                  {department.issues.length ? <ul style={{ margin: "0 0 6px", paddingLeft: 18 }}>{department.issues.map((issue) => <li key={issue}>{issue}</li>)}</ul> : null}
+                  {info ? <p className={styles.muted} style={{ margin: 0 }}>{info.job} Watches: {info.watches.join(", ")}.</p> : null}
+                </section>
+              );
+            })}
+          </div>
+
+          <div className={styles.row}>
+            <section className={styles.panel} style={{ flex: "1 1 320px" }}>
+              <h2>What we have</h2>
+              <ul style={{ margin: 0, paddingLeft: 18, lineHeight: 1.6 }}>{data.assessment.have.map((item) => <li key={item}>{item}</li>)}</ul>
+            </section>
+            <section className={styles.panel} style={{ flex: "1 1 320px" }}>
+              <h2>What we don&apos;t have yet</h2>
+              <ul style={{ margin: 0, paddingLeft: 18, lineHeight: 1.6 }}>{data.assessment.missing.map((item) => <li key={item}>{item}</li>)}</ul>
+            </section>
+          </div>
+
+          {quality?.failures.length ? (
+            <section className={styles.panel} style={{ marginBottom: 16 }}>
+              <h2>🔍 James found problems in last night&apos;s test</h2>
+              <ul style={{ margin: 0, paddingLeft: 18 }}>{quality.failures.map((failure) => <li key={failure.scenario}><b>{failure.scenario}:</b> {failure.problem}</li>)}</ul>
+            </section>
+          ) : null}
+
+          <section className={styles.panel}>
+            <h2>Benita&apos;s latest briefing</h2>
+            {data.latestBriefing ? (
+              <>
+                <p className={styles.muted}>{new Date(data.latestBriefing.created_at).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · {data.latestBriefing.status === "sent" ? "sent to WhatsApp" : data.latestBriefing.status === "waiting" ? "waiting: message TrustHub and send *brief*" : data.latestBriefing.status}</p>
+                <pre style={{ whiteSpace: "pre-wrap", fontFamily: "inherit", margin: 0, lineHeight: 1.5 }}>{data.latestBriefing.text}</pre>
+              </>
+            ) : <p className={styles.muted}>No briefing yet. The first one is written before 7am, or tap &quot;Run tests &amp; brief me now&quot;.</p>}
+            {!data.foundersSet ? <p className={styles.error}>No founder WhatsApp number is set, so the briefing can&apos;t be sent.</p> : null}
+          </section>
+        </>
+      ) : null}
+    </>
+  );
+}
+
 function Founder({ api }: { api: Api }) {
   const [numbers, setNumbers] = useState<FounderNumbers | null>(null);
   const [error, setError] = useState<string | null>(null);

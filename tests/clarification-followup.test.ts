@@ -84,7 +84,7 @@ test("a greeting during clarification greets by name, keeps the pending request 
   assert.equal(answered.conversation.lastRequest?.location?.city, "Harare");
 });
 
-test("all ten identities run the same engine and library: replies differ only by the name", async () => {
+test("every conversation meets Wisdom at the front desk, and the engine replies the same way for everyone", async () => {
   const script = ["Hi", "I need a place to stay", "Hello", "Thanks", "Anywhere in Harare"];
   const transcripts = new Map<string, string[]>();
   for (const name of ASSISTANT_NAMES) {
@@ -93,8 +93,9 @@ test("all ten identities run the same engine and library: replies differ only by
     const replies: string[] = [];
     for (const [index, text] of script.entries()) {
       const result = await say(coordinator, id, text, index);
-      assert.equal(result.conversation.assistantName, name);
-      replies.push(result.reply.replaceAll(name, "Wisdom"));
+      // The ten names now run departments; the front desk is always Wisdom (17 Dec 2026).
+      assert.equal(result.conversation.assistantName, "Wisdom");
+      replies.push(result.reply);
     }
     transcripts.set(name, replies);
   }

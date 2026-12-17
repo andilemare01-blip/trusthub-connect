@@ -25,6 +25,7 @@ import { createAnswerGenerator } from "../answer-resolution/response-generator.t
 import { RuntimeEventSearchTaskLedger } from "../usage/search-tasks.ts";
 import { recordOperationalEvent } from "../observability/operational-events.ts";
 import { diagnosticError, logWhatsAppDiagnostic } from "../whatsapp/diagnostics.ts";
+import { founderNumbers, latestBriefing, type ChiefDb } from "../team/store.ts";
 import { ConnectJourneys } from "../connect/journeys.ts";
 import { SupabaseConnectStore, type ConnectDbClient } from "../connect/supabase-store.ts";
 import { createConversationalAnswerer, createDeepQuestionAnswerer } from "../connect/ask-wisdom.ts";
@@ -122,7 +123,7 @@ export async function handlePersistentTrustHubTurn(
   const deepAnswerer = aiStatus.enabled ? createDeepQuestionAnswerer(new AiGateway(aiStatus, new RuntimeEventAiSpendLedger(client), undefined, undefined, aiFailures), connectStore) : undefined;
   // The conversation brain: one assistant that follows the chat, talks, answers and thinks problems through.
   const conversational = aiStatus.enabled ? createConversationalAnswerer(new AiGateway(aiStatus, new RuntimeEventAiSpendLedger(client), undefined, undefined, aiFailures), connectStore) : undefined;
-  const connect = { store: connectStore, journeys: new ConnectJourneys(connectStore, deepAnswerer, undefined, createServerHelpersNetwork(client, connectStore), conversational) };
+  const connect = { store: connectStore, journeys: new ConnectJourneys(connectStore, deepAnswerer, undefined, createServerHelpersNetwork(client, connectStore), conversational, (identityId) => founderBriefFor(client, identityId)) };
   try {
     result = await createConversationRuntime({ trustHubClient, repository, knowledgeRecordReader, contributionReader: new SupabaseContributionRepository(client), answerGenerator, connect }).handleTurn({
       ...turn,
@@ -259,4 +260,17 @@ if (!turn.providerMessageId || !profileId || !communityId || !request || !countr
 /** Error helper for a server caller to distinguish unavailable configuration from no data. */
 export function isTrustHubServerConfigurationError(error: unknown): error is SupabaseConfigurationError {
   return error instanceof SupabaseConfigurationError;
+}
+
+/** Benita's latest briefing, but only when the sender's number is one of the founders' (benita_settings founder_whatsapp). */
+async function founderBriefFor(client: unknown, identityId: string | null): Promise<string | null> {
+  if (!identityId) return null;
+  const db = client as ChiefDb & { from(table: string): { select(columns: string): { eq(column: string, value: unknown): { limit(count: number): PromiseLike<{ data: unknown[] | null }> } } } };
+  const [founders, identity] = await Promise.all([
+    founderNumbers(db),
+    db.from("whatsapp_identities").select("phone_number").eq("id", identityId).limit(1),
+  ]);
+  const phone = String((identity.data?.[0] as { phone_number?: unknown } | undefined)?.phone_number ?? "").replace(/\D/g, "");
+  if (!phone || !founders.includes(phone)) return null;
+  return (await latestBriefing(db)) ?? "No briefing yet. The first one arrives before 7am, or run one now from Admin → Command centre.";
 }

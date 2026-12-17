@@ -28,7 +28,7 @@ test("the real library file parses into the full 1,000-entry corpus", () => {
 test("a greeting is a library new_hi entry introduced under the assigned name", async () => {
   const { coordinator: c } = coordinator();
   const result = await say(c, "42", "Hi", 0);
-  const name = assignAssistantName("42");
+  const name = "Wisdom";
   assert.equal(result.conversation.assistantName, name);
   assert.match(result.reply, /What would you like to do\?/);
   const source = library.byCategory("new_hi").map((entry) => [applyAssistantName(entry.response, name), entry.nextMove]);

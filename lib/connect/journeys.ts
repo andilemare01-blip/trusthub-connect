@@ -12,6 +12,7 @@
  * - A success message is sent only after the store confirmed the write.
  * - Unverified data is labelled as such; nothing is invented.
  */
+import { departmentForMenu, departmentIntro } from "../team/departments.ts";
 import type { WhatsAppInteractiveMessage } from "../whatsapp/provider.ts";
 import { clip, clipText, isMenuCommand, menuInteractive, menuText, resolveMenuSelection, type MenuId } from "./menu.ts";
 import { categorise, correctTown, keywords, listingTitle, maskPhone, parseCardCode, parseCheckedPhone, parsePlace, parsePrice, reminderTime, reviewDelay } from "./parse.ts";
@@ -200,12 +201,16 @@ export class ConnectJourneys {
   /** The conversation brain: talks, answers and thinks problems through with the whole chat in view. */
   private readonly conversational?: ConversationalAnswerer;
 
-  constructor(store: ConnectStore, answerer?: DeepQuestionAnswerer, now: () => Date = () => new Date(), helpers?: HelpersNetwork, conversational?: ConversationalAnswerer) {
+  /** Benita's latest briefing, for a founder's number only; null for everyone else. */
+  private readonly founderBrief?: (identityId: string | null) => Promise<string | null>;
+
+  constructor(store: ConnectStore, answerer?: DeepQuestionAnswerer, now: () => Date = () => new Date(), helpers?: HelpersNetwork, conversational?: ConversationalAnswerer, founderBrief?: (identityId: string | null) => Promise<string | null>) {
     this.store = store;
     this.answerer = answerer;
     this.now = now;
     this.helpers = helpers;
     this.conversational = conversational;
+    this.founderBrief = founderBrief;
   }
 
   private async linkAccount(code: string, context: ConnectContext, state: ConnectJourneyState | null): Promise<ConnectReply> {
@@ -229,6 +234,11 @@ export class ConnectJourneys {
       // The TrustHub app's "Link WhatsApp" button sends this, and sending it proves the person owns this number.
       const linkCode = /^\s*link\s+([0-9a-f]{10})\s*$/i.exec(message);
       if (linkCode) return await this.linkAccount(linkCode[1].toLowerCase(), context, state);
+      // A founder types "brief": Benita's latest briefing. Anyone else carries on as normal.
+      if (this.founderBrief && /^(?:brief|briefing|benita brief|morning brief)[.!]?$/i.test(message)) {
+        const briefing = await this.founderBrief(context.identityId ?? null).catch(() => null);
+        if (briefing) return { reply: briefing, state: null, action: "answer" };
+      }
       if (/\b(?:links?|websites?|site|url|web address)\b/i.test(message) && this.store.sourceWebsites) {
         const site = requestedWebsite(message, await this.store.sourceWebsites().catch(() => []));
         if (site) {
@@ -353,7 +363,20 @@ export class ConnectJourneys {
     return { reply: body, interactive: buttons(body, [["btn.skip", "Skip"]]), state: { flow: "add_business", step: "phone", data }, action: "start_journey" };
   }
 
+  /** A menu choice: the teammate who runs that department introduces themselves, then starts. */
   async begin(id: MenuId, context: ConnectContext): Promise<ConnectReply> {
+    const reply = await this.beginFlow(id, context);
+    const department = departmentForMenu(id);
+    if (!department || !reply.reply || reply.reply.includes(department.agent)) return reply;
+    const intro = departmentIntro(department);
+    return {
+      ...reply,
+      reply: `${intro}\n\n${reply.reply}`,
+      interactive: reply.interactive && "body" in reply.interactive && typeof reply.interactive.body === "string" ? { ...reply.interactive, body: `${intro}\n\n${reply.interactive.body}`.slice(0, 1024) } : reply.interactive,
+    };
+  }
+
+  private async beginFlow(id: MenuId, context: ConnectContext): Promise<ConnectReply> {
     switch (id) {
       case "menu.need":
         if (this.helpers) return this.helpers.beginNeed();

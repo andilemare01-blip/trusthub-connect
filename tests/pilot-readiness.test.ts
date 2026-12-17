@@ -93,7 +93,7 @@ test("3b. a request made while a clarification is pending keeps the city already
   assert.equal(result.state, "answer_found");
 });
 
-test("4. assistant name is assigned once per conversation and drawn from the ten-name family", async () => {
+test("4. the front desk is always Wisdom, the same in every conversation and across messages", async () => {
   const { coordinator } = stack();
   const names = new Set<string | undefined>();
   for (const id of ["11", "12", "13", "14", "15"]) {
@@ -109,9 +109,8 @@ test("4. assistant name is assigned once per conversation and drawn from the ten
     assert.ok(name != null);
     assert.ok(ASSISTANT_NAMES.includes(name as (typeof ASSISTANT_NAMES)[number]));
   }
-  // The assistant does not introduce itself as Wisdom on every new conversation.
-  assert.notEqual(names.size, 1);
-  assert.ok([...names].some((name) => name !== "Wisdom"));
+  // One face at the front desk; the other nine teammates each run a department.
+  assert.deepEqual([...names], ["Wisdom"]);
 });
 
 test("8. a multi-message search completes exactly one task; a new search starts the next one", async () => {

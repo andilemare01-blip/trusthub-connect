@@ -202,3 +202,13 @@ $$;
 revoke all on function public.trust_queue() from public, anon, authenticated;
 grant execute on function public.trust_queue() to service_role;
 select cron.schedule('trust-refresh', '*/30 * * * *', 'select public.trust_refresh()');
+
+-- "Not now" in the command centre (live migration "trust_not_now"): a verify suggestion waits 30 days, a warning 7 days.
+do $do$
+declare d text := pg_get_functiondef('public.trust_refresh'::regproc);
+begin
+  d := replace(d,
+    'suggestion = case when bt.status = ''verified'' and excluded.suggestion = ''verify'' then null',
+    'suggestion = case when bt.status = ''none'' and bt.decided_at > now() - interval ''30 days'' and excluded.suggestion = ''verify'' then null when bt.status = ''none'' and bt.decided_at > now() - interval ''7 days'' and excluded.suggestion = ''warn'' then null when bt.status = ''verified'' and excluded.suggestion = ''verify'' then null');
+  execute d;
+end $do$;

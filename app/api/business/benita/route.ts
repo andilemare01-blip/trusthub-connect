@@ -43,6 +43,10 @@ export async function POST(request: NextRequest) {
   let charged = false;
   try {
     const context = await call<BenitaContext>(owner.db, "biz_benita_context", { p_business: owner.businessId });
+    // What the trust engine reads in every review of this business, so Benita can tell the owner what customers
+    // praise and complain about, and how to raise the score.
+    const trust = await owner.db.from("business_trust").select("score,rating,reviews,verified_visits,known_for,complaints,scam_flags,status").eq("business_id", owner.businessId).limit(1);
+    context.trust = (Array.isArray(trust.data) ? trust.data[0] : null) as BenitaContext["trust"] ?? null;
     let prompt = reportPrompt(context);
     if (action === "reply") {
       const found = await owner.db.from("reviews").select("rating,comment").eq("id", String(body?.reviewId)).eq("business_id_uuid", owner.businessId).limit(1);

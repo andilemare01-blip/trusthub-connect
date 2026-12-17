@@ -9,6 +9,8 @@ export interface BenitaContext {
   customers?: { taps_30: number; card_reviews_30: number; known_customers: number; returning_customers: number; rating_change: number | null; busiest_day: string | null };
   has_website?: boolean; opening_hours?: string | null; phone_listed?: boolean; unanswered?: number; card_taps_30?: number; news?: string[];
   facts: { label: string; value: string | null; unit: string | null; currency: string | null }[];
+  /** TrustHub's trust engine, from every review in the app and on WhatsApp (Trust DNA qualities and scam signs). */
+  trust?: { score: number; rating: number; reviews: number; verified_visits: number; known_for: string[]; complaints: string[]; scam_flags: number; status: string } | null;
 }
 
 export interface PlaybookItem { name: string; price_idea: string | null; why: string }
@@ -62,6 +64,7 @@ Trade: ${[context.category, context.subcategory].filter(Boolean).join(" - ") || 
 About: ${(context.description ?? "not given").slice(0, 300)}
 Page: website ${context.has_website ? "yes" : "no"}, phone ${context.phone_listed ? "yes" : "missing"}, hours ${context.opening_hours ? "yes" : "missing"}
 Reviews: ${context.reviews.length}, average ${average}, ${context.unanswered ?? 0} unanswered. Review card taps in 30 days: ${context.card_taps_30 ?? 0}, reviews from cards: ${context.customers?.card_reviews_30 ?? 0}, busiest day: ${context.customers?.busiest_day ?? "unknown"}
+Trust engine: ${context.trust ? `trust score ${context.trust.score}/100 from ${context.trust.reviews} reviews (${context.trust.verified_visits} verified visits); customers praise ${context.trust.known_for.map((q) => q.replace(/_/g, " ")).join(", ") || "nothing specific yet"}; complaints about ${context.trust.complaints.map((q) => q.replace(/_/g, " ")).join(", ") || "nothing specific"}${context.trust.scam_flags ? `; ${context.trust.scam_flags} review(s) describe problems like scams or lost deposits, which the owner should address` : ""}${context.trust.status === "verified" ? "; TrustHub verified" : ""}` : "no reviews scored yet"}
 Customers: ${context.customers?.known_customers ?? 0} known, ${context.customers?.returning_customers ?? 0} came back${context.customers?.rating_change != null ? `, average rating change for those who came back: ${context.customers.rating_change}` : ""}
 Similar businesses in this city: ${context.similar_nearby}. Rated ones: ${(context.competitors ?? []).map((item) => `${item.name} ${item.avg} stars (${item.reviews})`).join("; ") || "none yet"}
 Searches on TrustHub, 60 days: ${context.searches.map((search) => `${search.q} (${search.n})`).join(", ") || "none matching"}

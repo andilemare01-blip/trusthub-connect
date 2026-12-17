@@ -212,3 +212,10 @@ begin
     'suggestion = case when bt.status = ''none'' and bt.decided_at > now() - interval ''30 days'' and excluded.suggestion = ''verify'' then null when bt.status = ''none'' and bt.decided_at > now() - interval ''7 days'' and excluded.suggestion = ''warn'' then null when bt.status = ''verified'' and excluded.suggestion = ''verify'' then null');
   execute d;
 end $do$;
+
+-- PENDING (not yet applied live; waiting for the founder to approve): the public view runs with the reader's rights; only the public
+-- columns are readable (never the score, suggestions or scam detail).
+grant select (business_id, rating, reviews, verified_visits, known_for, complaints, status) on public.business_trust to anon, authenticated;
+drop policy if exists "public trust summary" on public.business_trust;
+create policy "public trust summary" on public.business_trust for select to anon, authenticated using (true);
+alter view public.business_trust_public set (security_invoker = on);

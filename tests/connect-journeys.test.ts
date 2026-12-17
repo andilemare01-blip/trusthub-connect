@@ -97,7 +97,8 @@ test("several matches come back as a pick list, and a missing business offers to
   await say("menu.review");
   const many = await say("Moyo");
   assert.equal(many.interactive?.type, "list");
-  assert.equal(many.interactive?.sections?.[0].rows.length, 2);
+  assert.equal(many.interactive?.sections?.[0].rows.length, 3, "two matches plus Wrong details?");
+  assert.equal(many.interactive?.sections?.[0].rows.at(-1)?.id, "biz:wrong");
   const picked = await say("biz:33333333-3333-4333-8333-333333333333");
   assert.match(picked.reply, /How was \*Moyo Hardware\*\?/);
   await say("menu.review");

@@ -110,3 +110,22 @@ test("questions TrustHub doesn't deal with get a kind 'not what we do', with wha
   assert.match(reply.reply, /not something TrustHub deals with|outside my lane|above my pay grade/);
   assert.match(reply.reply, /Find a trusted business/);
 });
+
+test("branches show their street, the town once, and customers can report wrong details", async () => {
+  const { say, store } = chat();
+  store.businesses.push(
+    { id: "a1111111-1111-4111-8111-111111111111", name: "Chicken Inn", category: "Food & Dining", city: "Harare", area: "Avondale", address: "King George Rd, Avondale, Harare", phone: "+263771000001", reviewsCount: 2 },
+    { id: "b2222222-2222-4222-8222-222222222222", name: "Chicken Inn", category: "Food & Dining", city: "Harare", area: "Harare", address: null, phone: null, reviewsCount: 0 },
+  );
+  const listed = await say("review Chicken Inn in Harare");
+  const text = listed.reply ?? "";
+  assert.match(text, /Chicken Inn · King George Rd, Avondale, Harare/);
+  assert.doesNotMatch(text, /Harare, Harare/);
+  const rows = (listed.interactive as { sections?: { rows: { id: string }[] }[] } | undefined)?.sections?.[0]?.rows ?? [];
+  assert.ok(rows.some((row) => row.id === "biz:wrong"));
+  const asked = await say("biz:wrong");
+  assert.match(asked.reply ?? "", /What's wrong/);
+  await say("they are the same place");
+  assert.equal(store.corrections.length, 1);
+  assert.deepEqual(store.corrections[0].businessIds.sort(), ["a1111111-1111-4111-8111-111111111111", "b2222222-2222-4222-8222-222222222222"]);
+});

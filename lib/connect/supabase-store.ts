@@ -38,7 +38,7 @@ export interface ConnectDbClient {
   rpc?: BenitaRpcClient["rpc"];
 }
 
-const BUSINESS_COLUMNS = "id,name,category,city,area,phone,reviews_count";
+const BUSINESS_COLUMNS = "id,name,category,city,area,address,phone,reviews_count";
 const LISTING_COLUMNS = "id,intent,category,title,price_text,price_min,city,area,phone,status,created_at,source_url,expires_at";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const IDENTITY = /^\d{1,18}$/;
@@ -76,7 +76,7 @@ const since = (days: number) => new Date(Date.now() - days * 86_400_000).toISOSt
 function business(row: Row): DirectoryBusiness {
   return {
     id: String(row.id), name: String(row.name ?? ""), category: text(row.category), city: text(row.city), area: text(row.area),
-    phone: text(row.phone), reviewsCount: typeof row.reviews_count === "number" ? row.reviews_count : null,
+    phone: text(row.phone), reviewsCount: typeof row.reviews_count === "number" ? row.reviews_count : null, address: text(row.address),
   };
 }
 
@@ -386,6 +386,13 @@ export class SupabaseConnectStore implements ConnectStore {
     // TrustHub's own feedback table, so the team sees app and WhatsApp feedback in one place.
     const result = await this.db.from("feedback").insert({ category: "connect_whatsapp", message: `[WhatsApp user #${identity(feedback.identityId)}] ${feedback.message}` });
     if (result.error) throw new ConnectStoreError("Save feedback", result.error);
+  }
+
+  async saveCorrection(correction: { businessIds: string[]; note: string; identityId: string }): Promise<void> {
+    const ids = correction.businessIds.filter((id) => UUID.test(id)).slice(0, 10);
+    if (!ids.length) return;
+    const result = await this.db.from("connect_business_corrections").insert({ business_ids: ids, whatsapp_identity_id: Number(identity(correction.identityId)), note: correction.note.slice(0, 500) });
+    if (result.error) throw new ConnectStoreError("Save correction", result.error);
   }
 
   async addCredits(identityId: string, delta: number, reason: CreditReason, reference: string): Promise<{ balance: number; added: boolean }> {

@@ -17,6 +17,8 @@ export interface DirectoryBusiness {
   area: string | null;
   phone: string | null;
   reviewsCount: number | null;
+  /** Street address, when known; tells branches of the same name apart. */
+  address?: string | null;
 }
 
 export interface ReviewCard {
@@ -265,6 +267,8 @@ export interface ConnectStore {
   scamSummary(phone: string, days: number): Promise<ScamSummary>;
   saveScamReport(report: { phone: string; reason: string; identityId: string; sourceMessageId: string }): Promise<"saved" | "already_reported">;
   saveFeedback(feedback: { message: string; identityId: string }): Promise<void>;
+  /** "Wrong details?": a customer says listings are the same place, or a number or address is wrong. HQ reviews it. */
+  saveCorrection?(correction: { businessIds: string[]; note: string; identityId: string }): Promise<void>;
   /** Records a credit change once per (identity, reason, reference); `added` is false when it already existed. */
   addCredits(identityId: string, delta: number, reason: CreditReason, reference: string): Promise<{ balance: number; added: boolean }>;
   creditBalance(identityId: string): Promise<number>;
@@ -421,6 +425,8 @@ export class InMemoryConnectStore implements ConnectStore {
     return "saved" as const;
   }
   async saveFeedback(feedback: { message: string; identityId: string }) { this.feedback.push(feedback); }
+  corrections: { businessIds: string[]; note: string; identityId: string }[] = [];
+  async saveCorrection(correction: { businessIds: string[]; note: string; identityId: string }) { this.corrections.push(correction); }
   async addCredits(identityId: string, delta: number, reason: CreditReason, reference: string) {
     const added = !this.credits.some((entry) => entry.identityId === identityId && entry.reason === reason && entry.reference === reference);
     if (added) this.credits.push({ identityId, delta, reason, reference });

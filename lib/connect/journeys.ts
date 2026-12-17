@@ -91,8 +91,15 @@ function chose(text: string, id: string, ...words: string[]): boolean {
 const YES = ["yes", "y", "yeah", "yep", "ok", "okay", "sure", "correct", "that's it", "thats it", "ehe", "hongu"];
 const NO = ["no", "n", "nope", "not it", "wrong", "kwete"];
 
-function where(business: Pick<DirectoryBusiness, "area" | "city">): string {
-  return [business.area, business.city].filter(Boolean).join(", ");
+function where(business: Pick<DirectoryBusiness, "area" | "city"> & { address?: string | null; name?: string }): string {
+  // Street first (it tells branches apart), then area and town, each once: never "Chiredzi, Chiredzi".
+  const parts: string[] = [];
+  const seen = (value: string) => parts.some((part) => part.toLowerCase().includes(value.toLowerCase()) || value.toLowerCase().includes(part.toLowerCase()));
+  const street = (business.address ?? "").split(",").map((part) => part.trim())
+    .find((part) => part.length > 2 && /\d|\b(?:road|rd|street|st|avenue|ave|drive|dr|way|lane|close|crescent|mall|centre|center|complex|shop)\b/i.test(part)
+      && !(business.name && part.toLowerCase() === business.name.toLowerCase()));
+  for (const value of [street, business.area, business.city]) if (value && !seen(value)) parts.push(value);
+  return parts.join(", ");
 }
 
 function stars(rating: number): string { return `${rating} of 5`; }
@@ -541,6 +548,16 @@ export class ConnectJourneys {
       return { reply: "Reply *now*, *in 1 hour*, *in 2 hours* or *tonight*.", state, action: "clarify" };
     }
     if (state.step === "which") return await this.findForReview(text, context);
+    if (state.step === "pick" && (text === "biz:wrong" || /^\s*(?:wrong|incorrect)\s+(?:details|info|information|listing)\s*[.!?]*$/i.test(text))) {
+      return { reply: "Thanks for helping keep TrustHub right. What's wrong? For example: *2 and 3 are the same place*, *the number is wrong*, or *it has closed*.", state: { flow: "review", step: "wrong", data }, action: "clarify" };
+    }
+    if (state.step === "wrong") {
+      const note = text.trim();
+      if (note.length < 2) return { reply: "Tell me in a few words what's wrong, or type *menu*.", state, action: "clarify" };
+      const ids = String(data.options ?? "").split(",").filter(Boolean);
+      if (context.identityId) await this.store.saveCorrection?.({ businessIds: ids, note: clip(note, 500), identityId: context.identityId }).catch(() => undefined);
+      return { reply: "Got it, thank you. The TrustHub team will check and fix it. Want to review one of them anyway? Send the business name again, or type *menu*.", state: { flow: "review", step: "which", data: {} }, action: "clarify" };
+    }
     if (state.step === "pick") return text.startsWith("biz:") ? await openBusiness(text.slice(4)) : await this.findForReview(text, context);
     if (state.step === "confirm") {
       if (chose(text, "btn.yes", ...YES, "yes, that's it")) return await openBusiness(String(data.businessId ?? ""));
@@ -656,8 +673,11 @@ export class ConnectJourneys {
     const body = `I found ${found.length} matches. Which one?`;
     const numbered = found.map((business, index) => `${index + 1}. ${business.name}${where(business) ? ` · ${where(business)}` : ""}`).join("\n");
     return {
-      reply: `${body}\n\n${numbered}`,
-      interactive: list(body, "Choose business", "Matches", found.map((business) => ({ id: `biz:${business.id}`, title: business.name, description: [business.category, where(business)].filter(Boolean).join(" · ") }))),
+      reply: `${body}\n\n${numbered}\n\nSomething wrong in this list? Type *wrong details*.`,
+      interactive: list(body, "Choose business", "Matches", [
+        ...found.map((business) => ({ id: `biz:${business.id}`, title: business.name, description: [where(business), business.category].filter(Boolean).join(" · ") })),
+        { id: "biz:wrong", title: "Wrong details?", description: "Same place twice, wrong number or closed? Tell us" },
+      ]),
       state: { flow: "review", step: "pick", data: { options: found.map((business) => business.id).join(",") } },
       action: "clarify",
     };

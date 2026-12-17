@@ -509,6 +509,7 @@ function CommandCentre({ api }: { api: Api }) {
           </div>
 
           <TrustDecisions api={api} onDecided={() => { void load(); }} />
+          <SameBusiness api={api} />
 
           {quality?.failures.length ? (
             <section className={styles.panel} style={{ marginBottom: 16 }}>
@@ -565,6 +566,59 @@ function TrustDecisions({ api, onDecided }: { api: Api; onDecided: () => void })
           <span style={{ display: "flex", gap: 8 }}>
             <button type="button" className={styles.pillOn} disabled={busy === item.business_id} onClick={() => void decide(item, item.suggestion === "warn" ? "warning" : "verified")}>{item.suggestion === "warn" ? "Warn customers" : "Verify"}</button>
             <button type="button" className={styles.pill} disabled={busy === item.business_id} onClick={() => void decide(item, "none")}>Not now</button>
+          </span>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+type DqBusiness = { id: string; name: string; category?: string | null; city?: string | null; area?: string | null; address?: string | null; phone?: string | null; map?: boolean; reviews?: number | null };
+type DqQueue = { merged: number; pairsOpen: number; correctionsOpen: number; pairs: { a: string; b: string; reason: string | null; x: DqBusiness; y: DqBusiness }[]; corrections: { id: string; note: string; created_at: string; businesses: DqBusiness[] | null }[] };
+
+/** Listings that may be one business (the founder decides), and customers' "Wrong details?" reports. */
+function SameBusiness({ api }: { api: Api }) {
+  const [queue, setQueue] = useState<DqQueue | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const load = useCallback(() => api<{ queue: DqQueue }>("/api/admin/data-quality").then((body) => { setQueue(body.queue); setError(null); }).catch((failure) => setError(failure instanceof Error ? failure.message : "Data quality unavailable.")), [api]);
+  useEffect(() => { void load(); }, [load]);
+  async function send(key: string, body: Record<string, unknown>) {
+    setBusy(key);
+    try { await api("/api/admin/data-quality", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); await load(); }
+    catch (failure) { setError(failure instanceof Error ? failure.message : "Decision not saved."); }
+    finally { setBusy(null); }
+  }
+  const card = (b: DqBusiness) => (
+    <span style={{ flex: "1 1 220px" }}>
+      <b>{b.name}</b><br />
+      <span className={styles.muted}>{[b.category, b.address, b.area, b.city].filter(Boolean).join(" · ") || "no address"}<br />{b.phone ?? "no phone"}{b.map ? " · on the map" : ""}{b.reviews ? ` · ${b.reviews} reviews` : ""}</span>
+    </span>
+  );
+  return (
+    <section className={styles.panel} style={{ marginBottom: 16 }}>
+      <h2>Same business?</h2>
+      <p className={styles.muted}>Benita already joined {queue?.merged ?? "…"} copies that were certainly the same place (nothing is deleted; every merge can be undone). These {queue?.pairsOpen ?? "…"} pairs share a name but she isn&apos;t sure, for example a chain with branches. Yes joins them into one; No keeps both.</p>
+      {error ? <p className={styles.error}>{error}</p> : null}
+      {queue?.pairs.map((pair) => {
+        const key = `${pair.a}:${pair.b}`;
+        return (
+          <div key={key} className={styles.line} style={{ alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
+            {card(pair.x)}{card(pair.y)}
+            <span style={{ display: "flex", gap: 8 }}>
+              <button type="button" className={styles.pillOn} disabled={busy === key} onClick={() => void send(key, { a: pair.a, b: pair.b, same: true })}>Same place</button>
+              <button type="button" className={styles.pill} disabled={busy === key} onClick={() => void send(key, { a: pair.a, b: pair.b, same: false })}>Different</button>
+            </span>
+          </div>
+        );
+      })}
+      {queue && queue.correctionsOpen ? <h3 style={{ marginTop: 16 }}>Customers say: wrong details ({queue.correctionsOpen})</h3> : null}
+      {queue?.corrections.map((item) => (
+        <div key={item.id} className={styles.line} style={{ alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
+          <span style={{ flex: "1 1 320px" }}>&ldquo;{item.note}&rdquo;<br /><span className={styles.muted}>About: {(item.businesses ?? []).map((b) => [b.name, b.address || b.city, b.phone].filter(Boolean).join(", ")).join(" | ")}</span></span>
+          <span style={{ display: "flex", gap: 8 }}>
+            <button type="button" className={styles.pillOn} disabled={busy === item.id} onClick={() => void send(item.id, { correctionId: item.id, status: "done" })}>Fixed</button>
+            <button type="button" className={styles.pill} disabled={busy === item.id} onClick={() => void send(item.id, { correctionId: item.id, status: "dismissed" })}>Ignore</button>
           </span>
         </div>
       ))}
